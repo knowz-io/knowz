@@ -42,7 +42,9 @@ It's like having a team member with perfect memory sitting alongside you.
 
 ## Works With Any AI
 
-The Knowz MCP server works with any AI model and any MCP-compatible agent. This plugin is a convenience layer for Claude Code, but the knowledge base is accessible from Claude, ChatGPT, Gemini, Copilot, or any tool that supports MCP.
+The Knowz MCP server (`https://mcp.knowz.io/mcp`) speaks Streamable HTTP MCP revisions `2024-11-05` through `2026-07-28` and advertises server-served playbooks (`knowz-vault-research`, `knowz-vault-capture`, `knowz-vault-amend`) via the MCP Skills extension (`io.modelcontextprotocol/skills`, SEP-2640). That means any MCP-compatible host — Claude, ChatGPT, Codex, Gemini, Copilot, Cursor, Grok, or DeepSeek Harness — gets Knowz tool guidance directly from the MCP connection.
+
+This `@knowzai/mcp` package adds the host-native layer that cannot live inside an MCP connection: cross-platform skill installation (`npx @knowzai/mcp install`), CLI-first routing (`knowz-cli`), `/knowz register`, `/knowz setup`, `/knowz status`, `knowz-vaults.md` routing, `knowz-pending.md` / `/knowz flush`, `knowz-auto`, and Claude Code subagents.
 
 ---
 
@@ -88,7 +90,7 @@ The Knowz MCP server works with any AI model and any MCP-compatible agent. This 
 |-------|-----------|----------------|-------------|
 | `knowz` | `/knowz <action>` | Yes | Search, save, query, amend, and manage durable knowledge in Knowz vaults. Handles ask, save, amend, search, browse, setup, status, register, and flush. |
 | `knowz-auto` | Automatic | No | Auto-detects vault-relevant conversations — silently searches vaults on knowledge questions, and offers to save or amend insights without an explicit command. |
-| `knowz-cli` | Automatic | No | Drives the `knowz` CLI (`npm i -g @knowzai/cli`) instead of the MCP server — knowledge, vaults, search, chat, local code indexing, agent memory, sync, backup, and the portable platform. Generated from the CLI's own command manifest. |
+| `knowz-cli` | `/knowz-cli` | Yes | Drives the `knowz` CLI (`npm i -g @knowzai/cli`) instead of the MCP server — knowledge, vaults, search, chat, local code indexing, agent memory, sync, backup, and the portable platform. Generated from the CLI's own command manifest. |
 
 ---
 
@@ -104,9 +106,9 @@ Works fully standalone too. No KnowzCode required.
 
 The Knowz plugin is a local Claude Code plugin. It connects to the Knowz MCP server only after the user configures Knowz and invokes or enables vault workflows. It never writes to a vault without confirmation.
 
-- Privacy policy: [../PRIVACY.md](../PRIVACY.md) and https://knowz.io/privacy
+- Privacy policy: https://knowz.io/privacy
 - Support contact: support@knowz.io
-- Security reports: [../SECURITY.md](../SECURITY.md)
+- Security reports: https://github.com/knowz-io/knowz-skills/blob/main/SECURITY.md
 - API keys: https://app.knowz.io/settings/api-keys
 - Status: https://status.knowz.io
 

@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-11-30
+
+### Added
+
+- MCP `2026-07-28` ("MCP 2.0") protocol compatibility guidance across Claude, Codex, and Gemini skills and `skills/knowz/references/mcp-setup.md` (stateless Streamable HTTP `/mcp`, `Mcp-Method`/`Mcp-Name` header requirements, 5-minute private `tools/list` cache, `-32022`/`-32020`/`-32601`/HTTP `405` diagnostics).
+- Coexistence rules for SEP-2640 server-served MCP skills (`io.modelcontextprotocol/skills`: `knowz-vault-research`, `knowz-vault-capture`, `knowz-vault-amend`) alongside the local `@knowzai/mcp` plugin and custom MCP server aliases.
+
+### Changed
+
+- Upgraded all Claude, Codex, and Gemini amend/save/auto/flush skills and `agents/writer.md` to prefer `amend_knowledge_async` (with deterministic GUID `amendRequestId`) + `get_amend_request_status` polling (`completed` / `staleBase` / `failed` / `cancelled`), with fallback to deprecated `amend_knowledge` only on older self-hosted servers.
+- Refreshed `skills/knowz-cli/SKILL.md` to the verified `@knowzai/cli@0.5.0` skill and expanded `DEV_GUIDE.md` with the current MCP tool inventory.
+
+## [0.11.1] - 2026-09-07
+
+### Changed
+
+- Delivered verified `@knowzai/cli` 0.5.0 skill parity in `@knowzai/mcp`.
+
 ## [0.11.0] - 2026-08-22
 
 ### Changed

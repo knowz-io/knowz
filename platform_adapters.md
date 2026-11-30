@@ -103,7 +103,7 @@ If `enterprise.json` exists in the project root, use its `brand` value instead o
    - A retry of the same logical mutation reuses the same key. Do not use timestamps, session IDs, attempt numbers, or other retry-varying values in the key.
 9. Execute the chosen path:
    - **Create** -> `mcp__knowz__create_knowledge` with `knowledgeType: "Note"`, the chosen `vaultId`, and tags.
-   - **Amend** -> `mcp__knowz__amend_knowledge` with `id` = matched item and the delta only. If the server reports the target is missing, report the conflict and offer to save as a new item — do NOT fall through to create.
+   - **Amend** -> call `mcp__knowz__amend_knowledge_async` with `id` = matched item, `instruction` = delta only (do NOT send full prior content), and a deterministic GUID `amendRequestId`, then poll `mcp__knowz__get_amend_request_status(amendRequestId, knowledgeId)` until `completed` (fall back to deprecated `mcp__knowz__amend_knowledge` only on older servers where the async tool is unavailable). If the server reports target missing, `staleBase`, `failed`, or `cancelled`, report the conflict/`lastError` and offer to save as a new item — do NOT fall through to create.
    - **Replace** -> `mcp__knowz__update_knowledge` with `id` = matched item and the complete new body.
    - **Skip** -> report nothing was saved and stop.
 10. If MCP write fails, read `knowz-pending.md` first. An existing block with the same key and byte-equivalent normalized mutation content is already queued; do not append it again. The same key with different mutation content is `IDEMPOTENCY_KEY_COLLISION`; fail closed and append nothing. Otherwise append one canonical block. Wrap the block in `---` delimiters — the flush parser splits on them.
@@ -249,6 +249,12 @@ After setup, tell the user to restart Codex if the tools do not appear immediate
 2. If `knowz-vaults.md` exists, compare it and offer to update it.
 3. If it does not exist, let the user choose vaults and generate `knowz-vaults.md`.
 4. If no vaults exist, offer to create one with `mcp__knowz__create_vault`.
+
+## Protocol & MCP-Served Skills Compatibility
+
+- Knowz MCP uses Streamable HTTP (`/mcp`, never `/sse`) and supports MCP `2024-11-05` through `2026-07-28`.
+- When a connected server also advertises server-served playbooks (`knowz-vault-research`, `knowz-vault-capture`, `knowz-vault-amend`) via `io.modelcontextprotocol/skills` (SEP-2640), these local skills continue to own host-native workflows (`knowz-setup`, `knowz-status`, `knowz-register`, `knowz-flush`, `knowz-vaults.md`, `knowz-pending.md`). Never duplicate a vault write across both surfaces in the same turn.
+- If the user connected Knowz under a custom MCP server alias, match the active Knowz server's tool prefix rather than assuming `mcp__knowz__*` literally.
 ```
 
 #### .agents/skills/knowz-register/SKILL.md
@@ -319,6 +325,7 @@ Inspect Knowz MCP health and configuration.
    - server vault count and names
    - vault routing file health
    - pending capture count
+   - protocol compatibility notes (Streamable HTTP `/mcp`, MCP `2024-11-05` through `2026-07-28`; `2026-07-28` caches `tools/list` for up to 5 minutes with scope `private`; JSON-RPC `-32022` means unsupported protocol version, `-32020`/HTTP `400` means a proxy stripped `Mcp-Method`/`Mcp-Name`, `-32601` on `initialize`/`ping` means a `2026-07-28` client sent a removed method, HTTP `405` on `GET /mcp` is expected; server-served `io.modelcontextprotocol/skills` playbooks coexist with local plugin skills)
    - actionable fixes for stale or missing config
 ```
 
@@ -342,7 +349,7 @@ If `enterprise.json` exists in the project root, use its `brand` value instead o
 1. Read both queue locations. Normalize keyless canonical blocks and migrate legacy blocks losslessly: map `Target Vault Type` to `Target Vault`, `Content` to `Payload`, preserve identity/metadata, and derive a deterministic key from operation, target identity, vault, source, intent, and title. Append a converted legacy block before removing its source. A reused key with different mutation content is `IDEMPOTENCY_KEY_COLLISION`; mutate none of that group.
 2. Parse canonical blocks. Require `Operation`, `Idempotency Key`, `Target Vault`, and `Payload`; require `KnowledgeId` for amend/update. A missing legacy operation may become create only when no existing-item identity/action is present and the create payload is complete. Preserve but never write `Queue Status: superseded` blocks.
 3. Resolve one unambiguous vault and verify all operation-specific MCP/search/get tools before mutation. Missing tools, malformed blocks, and ambiguous targets stay queued.
-4. Preflight each idempotency group. For create, one exact semantic/content match reconciles success, no match permits create, and conflicts/multiple matches stay queued. For amend/update, fetch the exact `KnowledgeId`; already-applied content reconciles success, a missing target stays queued, and no path falls through to create.
+4. Preflight each idempotency group. For create, one exact semantic/content match reconciles success, no match permits create, and conflicts/multiple matches stay queued. For amend/update, fetch the exact `KnowledgeId`; already-applied content reconciles success, a missing target stays queued, and no path falls through to create. For amend, prefer `mcp__knowz__amend_knowledge_async` (with a deterministic GUID `amendRequestId`) and poll `mcp__knowz__get_amend_request_status` until `completed` before removing the block from the queue (fall back to legacy `mcp__knowz__amend_knowledge` only if the async tool is unavailable); leave `staleBase`, `failed`, or `cancelled` blocks queued and report `lastError`.
 5. Execute each eligible logical mutation at most once. Remove byte-equivalent blocks from both queues only after confirmed success or reconciliation. If cleanup cannot be confirmed, stop and report the key so retry repeats preflight safely.
 6. Report created/amended/updated and reconciled counts, migrated and superseded counts, plus every remaining key grouped by collision, malformed block, ambiguous/missing target, unavailable tool, or MCP failure.
 ```
@@ -358,7 +365,7 @@ description: "Apply a targeted server-side edit to an existing Knowz vault item 
 
 # /knowz-amend - Targeted Vault Edit
 
-Patch an existing Knowz knowledge item with just the change the user describes. Prefer this over `/knowz-save` + "Replace existing" whenever the change is partial — `amend_knowledge` preserves untouched fields server-side and does not require the user to retype the whole entry.
+Patch an existing Knowz knowledge item with just the change the user describes. Prefer this over `/knowz-save` + "Replace existing" whenever the change is partial — `amend_knowledge_async` preserves untouched fields server-side and does not require the user to retype the whole entry.
 
 If `enterprise.json` exists in the project root, use its `brand` value instead of "Knowz" in user-facing text.
 
@@ -371,9 +378,13 @@ If `enterprise.json` exists in the project root, use its `brand` value instead o
    - If no `--id` -> extract the subject and call `mcp__knowz__search_knowledge` scoped to the matching vault with `limit: 5`. One clear match -> use it. Multiple plausible matches -> show top 3 and ask. Zero matches -> suggest `/knowz-save` and stop.
 4. Confirm the change with the user before writing. Proceed only on explicit yes.
 5. Before writing, require the exact non-empty target `KnowledgeId` and derive a stable, content-bound idempotency key from `amend | canonical target vault | KnowledgeId | normalized title | normalized delta hash`. If the ID is absent, return `MISSING_AMEND_IDENTITY` and stop. Reuse the same key on retry; do not include timestamps, session IDs, or attempt numbers.
-6. Call `mcp__knowz__amend_knowledge` with `id` and the delta payload. Send only the change, not a synthesized full body.
-7. If the server reports the target is missing, do NOT fall through to create a new item. Report the missing-target conflict and suggest `/knowz-save` as the next step.
-8. If MCP write fails, read `knowz-pending.md` first. Treat an existing block with the same key and byte-equivalent normalized mutation content as already queued. If the same key identifies different content, report `IDEMPOTENCY_KEY_COLLISION`, append nothing, and fail closed. Otherwise append one canonical block. Wrap the block in `---` delimiters — the flush parser splits on them.
+6. Call `mcp__knowz__amend_knowledge_async` with `id`, `instruction` (the delta only — do NOT send full prior content), and a deterministic GUID `amendRequestId` so retries deduplicate safely on `(tenant, amendRequestId)`. *(Fall back to deprecated `mcp__knowz__amend_knowledge` only on older self-hosted servers where `amend_knowledge_async` is unavailable.)*
+7. Poll `mcp__knowz__get_amend_request_status` with `amendRequestId` (and optional `knowledgeId`) until a terminal state (the server does not use `io.modelcontextprotocol/tasks`):
+   - `completed` -> proceed to Step 10.
+   - `staleBase` -> the item changed concurrently; re-read via `mcp__knowz__get_knowledge_item(id)`, verify whether the delta still applies, and confirm with the user before submitting a fresh `amendRequestId`.
+   - `failed` / `cancelled` -> report `lastError`; do NOT silently create a new item.
+8. If the server reports the target is missing, do NOT fall through to create a new item. Report the missing-target conflict and suggest `/knowz-save` as the next step.
+9. If MCP write fails transiently, read `knowz-pending.md` first. Treat an existing block with the same key and byte-equivalent normalized mutation content as already queued. If the same key identifies different content, report `IDEMPOTENCY_KEY_COLLISION`, append nothing, and fail closed. Otherwise append one canonical block. Wrap the block in `---` delimiters — the flush parser splits on them.
 
    ```
    ---
@@ -393,7 +404,7 @@ If `enterprise.json` exists in the project root, use its `brand` value instead o
    ```
 
    Report: "Queued to knowz-pending.md — run /knowz-flush when MCP is available."
-9. Report success with title, vault, and a short summary of what was patched.
+10. Report success with title, vault, and a short summary of what was patched.
 
 If Knowz MCP tools are unavailable, report: "{brand} MCP not connected. Run /knowz-setup and restart Codex."
 ```
@@ -431,7 +442,7 @@ Treat this as a lightweight helper skill for Codex. Codex may surface it when a 
    - confirm the target title and the proposed delta with the user — never auto-amend
    - require the exact non-empty target `KnowledgeId`; if it is absent, return `MISSING_AMEND_IDENTITY` and stop without queuing or creating
    - derive a stable, content-bound idempotency key from `amend | canonical target vault | KnowledgeId | normalized title | normalized delta hash`; retries reuse it, and the key must not contain a timestamp, session ID, or attempt number
-   - on agreement, call `mcp__knowz__amend_knowledge` with the resolved `id` and the delta (send only the change)
+   - on agreement, call `mcp__knowz__amend_knowledge_async` with `id` (resolved item ID), `instruction` (the delta only), and a client-generated GUID `amendRequestId`, then poll `mcp__knowz__get_amend_request_status(amendRequestId, knowledgeId)` until terminal state (`completed` / `staleBase` / `failed` / `cancelled`). Fall back to deprecated `mcp__knowz__amend_knowledge` only on older servers where the async tool is unavailable. On `staleBase` or `failed`, report the reason and never create a new item.
    - if the server reports the target is missing, report the conflict and suggest `/knowz-save` — do NOT silently recreate
    - if the MCP call fails transiently (server unreachable, auth expired), read `knowz-pending.md` first. An identical key plus byte-equivalent normalized mutation is already queued; the same key with different content is `IDEMPOTENCY_KEY_COLLISION` and must fail closed without appending. Otherwise queue the amend once using the canonical format so `/knowz-flush` can replay it. Wrap the block in `---` delimiters.
      ```
@@ -488,8 +499,8 @@ description = "Apply a targeted edit to an existing Knowz vault item without ret
 prompt = """Read .agents/skills/knowz-amend/SKILL.md for full instructions.
 Apply the user's described change to an existing vault item.
 Read knowz-vaults.md for routing. Resolve the target via --id or search_knowledge.
-Confirm the target title and proposed delta, then call amend_knowledge with the delta only.
-If the server reports the target is missing, suggest /knowz-save — do not silently recreate.
+Confirm the target title and proposed delta, then call amend_knowledge_async with a GUID amendRequestId and poll get_amend_request_status until completed (fall back to deprecated amend_knowledge only on older servers).
+If the server reports the target is missing or staleBase/failed, suggest /knowz-save or report the conflict — do not silently recreate.
 <ARGS/>"""
 ```
 
@@ -545,8 +556,8 @@ Check enterprise.json for custom endpoints. Read .gemini/settings.json for mcpSe
 description = "Process pending knowledge operations queue (create, amend, update)"
 prompt = """Read .agents/skills/knowz-flush/SKILL.md for full instructions.
 Process knowz-pending.md queue. Branch on each block's Operation field:
-create -> create_knowledge, amend -> amend_knowledge, update -> update_knowledge.
-Require a stable Idempotency Key, exact vault, Payload (legacy Content may be normalized), and exact KnowledgeId for amend/update. A legacy block missing Operation may become create only when it has no KnowledgeId or amend/update action evidence and has a complete create payload; otherwise leave it queued as malformed. Group by key, fail closed on key/content collisions, skip superseded blocks, and preflight before every mutation. Already-applied content reconciles success. Missing amend/update targets remain queued and must NOT be silently recreated. Remove byte-equivalent queue blocks only after confirmed success or reconciliation.
+create -> create_knowledge, amend -> amend_knowledge_async + get_amend_request_status polling (fallback: amend_knowledge), update -> update_knowledge.
+Require a stable Idempotency Key, exact vault, Payload (legacy Content may be normalized), and exact KnowledgeId for amend/update. A legacy block missing Operation may become create only when it has no KnowledgeId or amend/update action evidence and has a complete create payload; otherwise leave it queued as malformed. Group by key, fail closed on key/content collisions, skip superseded blocks, and preflight before every mutation. Already-applied content reconciles success. Missing amend/update targets or staleBase/failed amends remain queued and must NOT be silently recreated. Remove byte-equivalent queue blocks only after confirmed success or reconciliation.
 <ARGS/>"""
 ```
 
