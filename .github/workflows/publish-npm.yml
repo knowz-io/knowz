@@ -1,0 +1,123 @@
+name: Publish @knowzai/mcp to npm
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Validate and pack without publishing to npm'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-npm-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Verify package metadata and installer lifecycle
+        id: verify
+        run: |
+          set -euo pipefail
+          PKG_NAME="$(node -p "require('./package.json').name")"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          BIN_VERSION="$(node bin/knowz-mcp.mjs --version | tr -d '\r\n')"
+          echo "name=${PKG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version=${PKG_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Package: ${PKG_NAME}@${PKG_VERSION} (bin: ${BIN_VERSION})"
+          if [ "${BIN_VERSION}" != "${PKG_VERSION}" ]; then
+            echo "Mismatch between bin --version (${BIN_VERSION}) and package.json (${PKG_VERSION})" >&2
+            exit 1
+          fi
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_VERSION="${GITHUB_REF#refs/tags/v}"
+            if [ "${TAG_VERSION}" != "${PKG_VERSION}" ]; then
+              echo "Tag v${TAG_VERSION} does not match package.json version ${PKG_VERSION}" >&2
+              exit 1
+            fi
+          fi
+
+          TMP="$(mktemp -d)"
+          trap 'rm -rf "$TMP"' EXIT
+          mkdir -p "$TMP/home" "$TMP/proj"
+          printf '3\n' | HOME="$TMP/home" node bin/knowz-mcp.mjs install --platforms all --target "$TMP/proj" --force
+          grep -q "amend_knowledge_async" "$TMP/proj/.claude/skills/knowz/SKILL.md"
+          grep -q "amend_knowledge_async" "$TMP/proj/.claude/agents/writer.md"
+          grep -q "amend_knowledge_async" "$TMP/proj/.agents/skills/knowz-amend/SKILL.md"
+          grep -q "2026-07-28" "$TMP/proj/.agents/skills/knowz-status/SKILL.md"
+          grep -q "amend_knowledge_async" "$TMP/proj/.gemini/commands/knowz/amend.toml"
+          HOME="$TMP/home" node bin/knowz-mcp.mjs detect --target "$TMP/proj"
+          HOME="$TMP/home" node bin/knowz-mcp.mjs upgrade --target "$TMP/proj" --force
+          HOME="$TMP/home" node bin/knowz-mcp.mjs uninstall --target "$TMP/proj" --force
+          npm pack --dry-run
+
+      - name: Check npm registry state
+        id: registry
+        run: |
+          set -euo pipefail
+          SPEC="${{ steps.verify.outputs.name }}@${{ steps.verify.outputs.version }}"
+          if npm view "${SPEC}" version >/dev/null 2>&1; then
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+            echo "${SPEC} is already published on npm."
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+            echo "${SPEC} is not yet published on npm."
+          fi
+
+      - name: Dry-run auth readiness check
+        if: inputs.dry_run == true
+        env:
+          HAS_NPM_TOKEN: ${{ secrets.NPM_TOKEN != '' }}
+        run: |
+          echo "Dry run complete for ${{ steps.verify.outputs.name }}@${{ steps.verify.outputs.version }}."
+          echo "NPM_TOKEN secret available to this workflow: ${HAS_NPM_TOKEN}"
+
+      - name: Publish to npm
+        if: inputs.dry_run != true && steps.registry.outputs.already_published != 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          HAS_NPM_TOKEN: ${{ secrets.NPM_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          if [ "${HAS_NPM_TOKEN}" = "true" ]; then
+            npm publish --access public
+          else
+            # Support npm Trusted Publishing (OIDC) when configured without a static token.
+            npm publish --provenance --access public
+          fi
+
+      - name: Verify live npm package
+        if: inputs.dry_run != true
+        run: |
+          set -euo pipefail
+          SPEC="${{ steps.verify.outputs.name }}@${{ steps.verify.outputs.version }}"
+          for i in $(seq 1 12); do
+            if GOT="$(npm view "${SPEC}" version 2>/dev/null)" && [ "${GOT}" = "${{ steps.verify.outputs.version }}" ]; then
+              echo "Verified live on npm: ${SPEC}"
+              npm view "${{ steps.verify.outputs.name }}" version dist-tags
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Timed out waiting for ${SPEC} on npm" >&2
+          exit 1
