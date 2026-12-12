@@ -36,6 +36,15 @@ Answer the user's question using Knowz vaults.
 
 If `enterprise.json` exists in the project root, use its `brand` value instead of "Knowz" in user-facing text.
 
+## Connection
+
+Knowz is reachable over the `knowz` CLI (`knowz whoami` exits `0`) or over Knowz MCP tools. Both are equally supported. Use the **Connection** recorded for the vault in `knowz-vaults.md`; for `cli:<profile>`, add `--profile <profile>` to every `knowz` command. If the recorded connection does not work on this machine (a missing profile exits `3`), use another one whose vault list contains the recorded ID. With no record, use whichever one works.
+
+Steps below name MCP tools as `mcp__knowz__<tool>`; the server may have another name. Over the CLI, run instead:
+
+- `ask_question` → `knowz ask "<question>" --vault <id> --json` (`--research` for `researchMode: true`)
+- `get_knowledge_item` → `knowz knowledge get <id> --content --json`
+
 ## Instructions
 
 1. Read `knowz-vaults.md` from the project root if it exists.
@@ -45,13 +54,15 @@ If `enterprise.json` exists in the project root, use its `brand` value instead o
    - One match -> query that vault.
    - Multiple matches -> query all matching vaults.
    - No match -> use the default vault when available.
-4. Call `mcp__knowz__ask_question` with:
-   - `question`: the user's question
-   - `vaultId`: the matched vault ID when one is known
-   - `researchMode`: `true` for multi-part, comparative, architectural, or "why" questions; otherwise `false`
-5. Answer naturally and mention which vaults informed the result when possible.
+4. Query directly from the current Codex agent. Do not assume helper reader agents.
+   - One target vault -> call `mcp__knowz__ask_question` once with `vaultId`
+   - Multiple target vaults -> issue one `mcp__knowz__ask_question` call per vault, in parallel when the runtime supports it, then synthesize agreements and conflicts
+   - No specific vault -> call `mcp__knowz__ask_question` once without `vaultId` or against the default vault when known
+   - Set `researchMode: true` for multi-part, comparative, architectural, or "why" questions; otherwise `false`
+5. If the answer is still too thin, open the top cited items with `mcp__knowz__get_knowledge_item` before responding.
+6. Answer naturally and mention which vaults informed the result when possible. Frame vault knowledge as **point-in-time and to be verified, not current fact** — for time-sensitive or code-specific answers, note the user should confirm against the live codebase/tests/docs, and prefer the live source when it conflicts with a vault entry.
 
-If Knowz MCP tools are unavailable, report: "{brand} MCP not connected. Run /knowz-setup and restart Codex."
+If neither the CLI nor a Knowz MCP tool works, report: "{brand} is not connected. Run /knowz-setup."
 ```
 
 #### .agents/skills/knowz-save/SKILL.md
@@ -69,11 +80,23 @@ Save a durable insight to the correct Knowz vault.
 
 If `enterprise.json` exists in the project root, use its `brand` value instead of "Knowz" in user-facing text.
 
+## Connection
+
+Knowz is reachable over the `knowz` CLI (`knowz whoami` exits `0`) or over Knowz MCP tools. Both are equally supported. Use the **Connection** recorded for the vault in `knowz-vaults.md`; for `cli:<profile>`, add `--profile <profile>` to every `knowz` command. If the recorded connection does not work on this machine (a missing profile exits `3`), use another one whose vault list contains the recorded ID. With no record, use whichever one works. When both work and none is recorded, they may be different accounts: write only through the one whose vault list contains the target vault's ID, with the ID taken from `knowz-vaults.md` or the user, and ask otherwise. A write that timed out may still have been applied, so look for it before you send it again.
+
+Steps below name MCP tools as `mcp__knowz__<tool>`; the server may have another name. Over the CLI, run instead:
+
+- `search_knowledge` → `knowz search "<query>" --vault <id> --limit <n> --json`
+- `create_knowledge` → `knowz knowledge create "<title>" --file <path> --vault <id> --tag <t> --json`
+- `amend_knowledge_async` and its status poll → `knowz knowledge amend <id> "<change>" --wait --json`. It exits `0` even on failure; it worked only when the JSON says `"status": "completed"`. If it reports "API route was not found", follow "Amending" in `$knowz-cli`
+- `update_knowledge` → `knowz knowledge update <id> --file <path> --json`
+
 ## Instructions
 
 1. Read `knowz-vaults.md` from the project root if it exists.
 2. Parse the content the user wants to save.
-3. Classify the capture:
+3. Perform reads and writes directly from the current Codex agent. Do not assume delegated writer agents.
+4. Classify the capture:
    - pattern/reusable/utility -> Pattern
    - chose/decided/trade-off -> Decision
    - workaround/limitation/temporary -> Workaround
@@ -81,51 +104,48 @@ If `enterprise.json` exists in the project root, use its `brand` value instead o
    - security/vulnerability/auth -> Security
    - always/never/standard/convention -> Convention
    - otherwise -> Note
-4. Route to the best vault using `When to save` rules.
+5. Route to the best vault using `When to save` rules.
    - Multiple strong matches -> ask the user to choose.
    - No match -> use the default vault when available.
-5. Expand terse input into a self-contained body:
+6. Expand terse input into a self-contained body:
    ```
    [CONTEXT] Where and why this arose
    [INSIGHT] The reusable knowledge
    [RATIONALE] Why this approach or decision won
    [TAGS] category, technology, domain keywords
    ```
-6. Generate a title in the form `{Category}: {Descriptive summary}`.
-7. Run a dedupe check with `mcp__knowz__search_knowledge` using the title and target vault. If there is a close match, offer four choices:
-   - Create anyway (new, separate entry)
-   - Skip (don't save)
-   - Amend existing item (targeted delta — add a line, fix a phrase, change a tag; preferred for partial changes)
-   - Replace existing item (full rewrite with a complete new body)
-8. Resolve one explicit mutation and derive its stable, content-bound idempotency key before writing:
-   - Bind the key to `Operation | canonical target vault | KnowledgeId-or-new-item-semantic-key | normalized title | normalized payload hash`.
-   - Amend/update require the exact non-empty `KnowledgeId`; if it is absent, return `MISSING_AMEND_IDENTITY` or `MISSING_UPDATE_IDENTITY` and stop. Never downgrade the mutation to create.
-   - A retry of the same logical mutation reuses the same key. Do not use timestamps, session IDs, attempt numbers, or other retry-varying values in the key.
-9. Execute the chosen path:
-   - **Create** -> `mcp__knowz__create_knowledge` with `knowledgeType: "Note"`, the chosen `vaultId`, and tags.
-   - **Amend** -> call `mcp__knowz__amend_knowledge_async` with `id` = matched item, `instruction` = delta only (do NOT send full prior content), and a deterministic GUID `amendRequestId`, then poll `mcp__knowz__get_amend_request_status(amendRequestId, knowledgeId)` until `completed` (fall back to deprecated `mcp__knowz__amend_knowledge` only on older servers where the async tool is unavailable). If the server reports target missing, `staleBase`, `failed`, or `cancelled`, report the conflict/`lastError` and offer to save as a new item — do NOT fall through to create.
-   - **Replace** -> `mcp__knowz__update_knowledge` with `id` = matched item and the complete new body.
-   - **Skip** -> report nothing was saved and stop.
-10. If MCP write fails, read `knowz-pending.md` first. An existing block with the same key and byte-equivalent normalized mutation content is already queued; do not append it again. The same key with different mutation content is `IDEMPOTENCY_KEY_COLLISION`; fail closed and append nothing. Otherwise append one canonical block. Wrap the block in `---` delimiters — the flush parser splits on them.
+7. Generate a title in the form `{Category}: {Descriptive summary}`.
+8. Run a dedupe check with `mcp__knowz__search_knowledge` using the title and target vault. If there is a close match, offer the user four choices:
+   - **Create anyway** — new, separate entry
+   - **Skip** — don't save
+   - **Amend existing item** — apply a targeted delta (add a line, fix a phrase, change a tag). Preferred for partial changes.
+   - **Replace existing item** — full rewrite with a complete new body
+9. Resolve one stable `Idempotency Key` before the mutation. Derive it from the chosen operation, resolved target vault, matched `KnowledgeId` or semantic identity when present, normalized title, and a digest of the exact payload. It MUST NOT contain a timestamp, retry count, agent/session ID, or attempt number. Reuse the same key if the response is lost or the operation is retried.
+10. Execute the chosen path:
+   - **Create (default, no dedupe match, or "Create anyway"):** call `mcp__knowz__create_knowledge` with `knowledgeType: "Note"`, the chosen `vaultId`, and tags.
+   - **Amend:** call `mcp__knowz__amend_knowledge_async` with `id` = the matched item's ID, `instruction` = the delta only (not a synthesized full body), and a GUID `amendRequestId`, then poll `mcp__knowz__get_amend_request_status` until `completed` (fall back to deprecated `mcp__knowz__amend_knowledge` only on older servers; report `staleBase`/`failed` without falling through to create).
+   - **Replace:** call `mcp__knowz__update_knowledge` with `id` = the matched item's ID and the complete new payload.
+   - **Skip:** report that nothing was saved and stop.
+11. If the write fails, or no connection works at all, read `knowz-pending.md` first, then append a capture block using the canonical format only when the same key/content is absent. The same key with different mutation content is a collision and MUST fail closed. Wrap the block in `---` delimiters — the flush parser splits on them.
 
-   ```
-   ---
+    ```markdown
+    ---
 
-   ### {timestamp} -- {title}
-   - **Operation**: create | amend | update
-   - **Idempotency Key**: {stable content-bound mutation key}
-   - **Queue Status**: pending
-   - **KnowledgeId**: {id}    # required for amend/update, omit for create
-   - **Category**: {category}
-   - **Target Vault**: {vault}
-   - **Source**: knowz-save
-   - **Payload**:
-   {full body for create/update, or the delta for amend}
+    ### {timestamp} -- {title}
+    - **Operation**: create | amend | update
+    - **Idempotency Key**: {stable key resolved before the mutation}
+    - **Queue Status**: pending
+    - **KnowledgeId**: {id}    # required for amend/update, omit for create
+    - **Category**: {category}
+    - **Target Vault**: {vault; `ask` when nobody has chosen one}
+    - **Source**: knowz-save
+    - **Payload**:
+    {full body for create/update, or the delta for amend}
 
-   ---
-   ```
+    ---
+    ```
 
-   Report that it was queued for `/knowz-flush`.
+    Report the queued key and that `/knowz-flush` can replay it. Never downgrade a failed amend/update to create.
 ```
 
 #### .agents/skills/knowz-search/SKILL.md
@@ -133,7 +153,7 @@ If `enterprise.json` exists in the project root, use its `brand` value instead o
 ```markdown
 ---
 name: knowz-search
-description: "Search Knowz vaults semantically. Use when the user wants prior art, related work, conventions, examples, or a broad search across stored knowledge."
+description: "Search Knowz vaults semantically. Use when the user wants prior art, related work, conventions, examples, or a broad search across stored knowledge. For a synthesized answer use /knowz-ask; for vault structure or recent items use /knowz-browse."
 ---
 <!-- Generated by knowz-mcp vX.Y.Z -->
 
@@ -143,20 +163,30 @@ Search across Knowz vaults and present the most relevant matches.
 
 If `enterprise.json` exists in the project root, use its `brand` value instead of "Knowz" in user-facing text.
 
+## Connection
+
+Knowz is reachable over the `knowz` CLI (`knowz whoami` exits `0`) or over Knowz MCP tools. Both are equally supported. Use the **Connection** recorded for the vault in `knowz-vaults.md`; for `cli:<profile>`, add `--profile <profile>` to every `knowz` command. If the recorded connection does not work on this machine (a missing profile exits `3`), use another one whose vault list contains the recorded ID. With no record, use whichever one works.
+
+Steps below name MCP tools as `mcp__knowz__<tool>`; the server may have another name. Over the CLI, run instead:
+
+- `search_knowledge` → `knowz search "<query>" --vault <id> --limit <n> --json`
+- `get_knowledge_item` → `knowz knowledge get <id> --content --json`
+
 ## Instructions
 
 1. Read `knowz-vaults.md` from the project root if it exists.
 2. Parse the search query.
 3. Route to the best vaults using `When to query` rules.
    - If no routing rules match, search all configured vaults or the default vault.
-4. For each target vault, call `mcp__knowz__search_knowledge` with:
+4. Search directly from the current Codex agent. When multiple vaults are targeted, issue those `mcp__knowz__search_knowledge` calls in parallel when possible.
    - `query`: the search query
    - `vaultId`: the vault ID when known
    - `limit`: 10
-5. Present results grouped by vault with title, short summary, and why they are relevant.
-6. If nothing useful is found, suggest broader search terms, `/knowz-browse`, or `/knowz-ask`.
+5. If titles or snippets are too thin, open the top 1-2 promising matches with `mcp__knowz__get_knowledge_item` before summarizing.
+6. Present results grouped by vault with title, short summary, and why they are relevant. Note that vault entries are point-in-time and may be stale or superseded — treat them as leads to verify against the live codebase and current docs, not authoritative current fact.
+7. If nothing useful is found, suggest broader search terms, `/knowz-browse`, or `/knowz-ask`.
 
-If Knowz MCP tools are unavailable, report: "{brand} MCP not connected. Run /knowz-setup and restart Codex."
+If neither the CLI nor a Knowz MCP tool works, report: "{brand} is not connected. Run /knowz-setup."
 ```
 
 #### .agents/skills/knowz-browse/SKILL.md
@@ -168,23 +198,33 @@ description: "Browse Knowz vault contents, topics, and recent items. Use when th
 ---
 <!-- Generated by knowz-mcp vX.Y.Z -->
 
-# /knowz-browse - Browse Vaults
+# knowz-browse - Browse Vaults
 
 Browse Knowz vault contents and topic structure.
 
-If `enterprise.json` exists in the project root, use its `brand` value instead of "Knowz" in user-facing text.
+## Connection
+
+Knowz is reachable over the `knowz` CLI (`knowz whoami` exits `0`) or over Knowz MCP tools. Both are equally supported. Use the **Connection** recorded for the vault in `knowz-vaults.md`; for `cli:<profile>`, add `--profile <profile>` to every `knowz` command. If the recorded connection does not work on this machine (a missing profile exits `3`), use another one whose vault list contains the recorded ID. With no record, use whichever one works.
+
+Steps below name MCP tools as `mcp__knowz__<tool>`; the server may have another name. Over the CLI, run instead:
+
+- `list_vault_contents` → `knowz vault contents <id> --page-size 20 --json`
+- `list_topics` → `knowz topics list --json`
 
 ## Instructions
 
+0. Resolve brand: read `enterprise.json#/brand` from the project root; default to `Knowz` if the file or field is missing or empty. Use the resolved brand in all user-facing text.
 1. Read `knowz-vaults.md` from the project root if it exists.
 2. Parse any vault name or scope hint from the user's request.
 3. For each target vault:
    - call `mcp__knowz__list_topics`
    - call `mcp__knowz__list_vault_contents` with `limit: 20`
 4. Present a compact overview with vault names, topic summaries, and recent items.
+   - If a vault returns 0 topics, label it `(empty)` and skip its topic list.
+   - If more than 5 vaults match the user's hint, show the top 5 by recency and note the remainder count (e.g., `…and 7 more`).
 5. If the user is deciding where to save something, use the browse result to recommend a vault.
 
-If Knowz MCP tools are unavailable, report: "{brand} MCP not connected. Run /knowz-setup and restart Codex."
+If neither the CLI nor a Knowz MCP tool works, report: "{brand} is not connected. Run /knowz-setup."
 ```
 
 #### .agents/skills/knowz-setup/SKILL.md
@@ -192,13 +232,13 @@ If Knowz MCP tools are unavailable, report: "{brand} MCP not connected. Run /kno
 ```markdown
 ---
 name: knowz-setup
-description: "Configure Knowz MCP for Codex and create vault routing files. Use for first-time setup, MCP troubleshooting, API-key setup, or vault mapping updates."
+description: "Connect Codex to Knowz and create vault routing files. Use for first-time setup, connection troubleshooting, or vault mapping updates."
 ---
 <!-- Generated by knowz-mcp vX.Y.Z -->
 
-# /knowz-setup - Configure MCP
+# /knowz-setup - Connect Knowz
 
-Configure the Knowz MCP server for Codex.
+Connect Codex to Knowz over the `knowz` CLI or the Knowz MCP server, then choose this project's vaults.
 
 ## Endpoint Resolution
 
@@ -210,51 +250,71 @@ Resolve the endpoint in this order:
 
 ## Instructions
 
-### Step 1: Check MCP Availability
+### Step 1: Check for a Connection
 
-Check whether Knowz tools such as `mcp__knowz__list_vaults` are already available.
-- If they are available, skip to Step 3.
-- If not, continue with configuration.
+Check whether Knowz already works:
+- Knowz tools such as `mcp__knowz__list_vaults` are available, under any server name, or
+- the `knowz` CLI is signed in (`knowz whoami` exits `0`).
 
-### Step 2: Configure Codex Shared MCP
+If either works, skip to Step 3 and use that connection. The other Knowz skills accept both. The CLI needs no MCP configuration and no restart. If neither works, continue with configuration.
 
-Before prompting, check:
-1. `~/.codex/config.toml` for `[mcp_servers.knowz]`
-2. `KNOWZ_API_KEY` in the environment
-3. Cross-platform configs such as `.gemini/settings.json`, `.vscode/mcp.json`, and `.mcp.json`
-4. API key passed in the user's request
+### Step 2: Connect
 
-For Codex, prefer shared configuration instead of project-local `.mcp.json`.
+No account yet: create one at https://app.knowz.io/register first.
 
-Preferred command:
-```bash
-codex mcp add knowz --url {mcp_endpoint} --bearer-token-env-var KNOWZ_API_KEY
-```
+If the `knowz` CLI is installed but signed out (exit `3`), ask the user to run `knowz login` in a terminal and continue at Step 3. Otherwise configure the MCP server.
 
-Equivalent `~/.codex/config.toml` block:
+Check `~/.codex/config.toml` for an existing `[mcp_servers.knowz]` entry, and whether `KNOWZ_API_KEY` is set. If it is not set, ask the user to create a key at https://app.knowz.io/settings/api-keys and to set the variable in their own shell profile. Do not ask for the key in chat, do not look for one in other tools' config files, and do not write it into `config.toml`.
+
+For Codex, prefer shared configuration instead of project-local `.mcp.json`. Resolve the endpoint per the **Endpoint Resolution** section above, then write (or update) the `[mcp_servers.knowz]` block in `~/.codex/config.toml`:
+
 ```toml
 [mcp_servers.knowz]
-url = "{mcp_endpoint}"
+type = "http"
+url = "https://mcp.knowz.io/mcp"          # use the resolved endpoint
 bearer_token_env_var = "KNOWZ_API_KEY"
-http_headers = { X-Project-Path = "<absolute-project-path>" }
 ```
 
-Do not invent unsupported Codex auth fields. If the current Codex runtime cannot be configured safely, explain the required shared-config command instead of guessing.
+After writing, ask the user to restart Codex so the new server is picked up, then re-check tool availability before continuing.
 
-After setup, tell the user to restart Codex if the tools do not appear immediately.
+Protocol: the server speaks MCP `2024-11-05` through `2026-07-28` over Streamable HTTP (`type = "http"`, never SSE), and the client picks the revision. Keep `bearer_token_env_var` set: under `2026-07-28` every request authenticates on its own, with no session fallback. On JSON-RPC `-32022` (unsupported protocol version), update Codex. On `-32020` (header mismatch), a proxy is stripping the `Mcp-Method` / `Mcp-Name` headers. A newly released Knowz tool can take up to 5 minutes to appear, since the tool list is cacheable; restarting Codex refreshes it. Async amends stay tool-based (`amend_knowledge_async` + `get_amend_request_status`; the server does not offer `io.modelcontextprotocol/tasks`). If the connected server also exposes `io.modelcontextprotocol/skills` playbooks (`knowz-vault-*`), keep `/knowz-setup`, `/knowz-register`, `/knowz-status`, `/knowz-flush`, and `knowz-vaults.md` owned by this local plugin and avoid duplicating vault writes across both.
+
+If the project ships an `enterprise.json`, swap the `url` for the resolved `mcp_endpoint`. Example:
+
+```json
+{
+  "brand": "Your Company Name",
+  "mcp_endpoint": "https://mcp.your-domain.com/mcp",
+  "api_endpoint": "https://api.your-domain.com/api/v1"
+}
+```
 
 ### Step 3: Create or Refresh Vault Routing
 
-1. Call `mcp__knowz__list_vaults` with `includeStats: true`.
-2. If `knowz-vaults.md` exists, compare it and offer to update it.
-3. If it does not exist, let the user choose vaults and generate `knowz-vaults.md`.
-4. If no vaults exist, offer to create one with `mcp__knowz__create_vault`.
+Generate `knowz-vaults.md` at the project root if it does not already exist. This file drives vault routing for `/knowz-search`, `/knowz-ask`, `/knowz-browse`, and `/knowz-save`.
 
-## Protocol & MCP-Served Skills Compatibility
+1. List the vaults with `mcp__knowz__list_vaults`, or `knowz vault list --json` over the CLI. Choose the ones that fit this repository, infer the rules below from each name and description, and show the finished file once for confirmation.
+2. For each vault, write a section using the structure from the example template:
+   - **ID** — the vault id from the server
+   - **Connection** — `cli`, `cli:<profile>` when the CLI has several profiles, or `server: <name>`
+   - **Description** — what the vault stores
+   - **When to query** — concrete situations that should fan out to this vault
+   - **When to save** — concrete situations that should write to this vault
+   - **Content template** — the `[CONTEXT] / [INSIGHT] / [RATIONALE] / [TAGS]` shape
+3. Set a **Default vault** at the bottom for cases that match no rule.
+4. Add a **Trust & Freshness** section: vault entries are point-in-time and may be stale or superseded — consumers must treat retrieved knowledge as leads to verify against the live codebase, tests, and current docs, prefer the live source on any conflict, and weigh an entry's age. (Mirror the block in the Claude Code `knowz-vaults.example.md`.)
+5. Do not invent fields; if information is missing for a vault, leave the section short and let the user fill it in later.
 
-- Knowz MCP uses Streamable HTTP (`/mcp`, never `/sse`) and supports MCP `2024-11-05` through `2026-07-28`.
-- When a connected server also advertises server-served playbooks (`knowz-vault-research`, `knowz-vault-capture`, `knowz-vault-amend`) via `io.modelcontextprotocol/skills` (SEP-2640), these local skills continue to own host-native workflows (`knowz-setup`, `knowz-status`, `knowz-register`, `knowz-flush`, `knowz-vaults.md`, `knowz-pending.md`). Never duplicate a vault write across both surfaces in the same turn.
-- If the user connected Knowz under a custom MCP server alias, match the active Knowz server's tool prefix rather than assuming `mcp__knowz__*` literally.
+If `knowz-vaults.md` already exists, offer to refresh it: list the vaults again, append any new vaults, and flag any vaults present in the file but absent from the server.
+
+### Step 4: Verify
+
+Run a smoke test in this order; surface any failure to the user:
+1. The vault list returns at least one vault id (`knowz vault list --json` or `mcp__knowz__list_vaults`).
+2. A search in the default vault succeeds, even if it is empty (`knowz search "<topic>" --vault <id> --json` or `mcp__knowz__search_knowledge`).
+3. Confirm the resolved brand by reading `enterprise.json#/brand` (default `Knowz`).
+
+Report the connection, brand, and vault count back to the user.
 ```
 
 #### .agents/skills/knowz-register/SKILL.md
@@ -262,35 +322,17 @@ After setup, tell the user to restart Codex if the tools do not appear immediate
 ```markdown
 ---
 name: knowz-register
-description: "Register for Knowz and then configure Codex MCP access. Use for first-time account creation and initial vault bootstrap."
+description: "Get a Knowz account and connect Codex to it. Use when someone new to Knowz wants to sign up."
 ---
 <!-- Generated by knowz-mcp vX.Y.Z -->
 
-# /knowz-register - Register And Configure
+# /knowz-register - Get An Account
 
-Create a Knowz account and prepare Codex MCP access.
-
-## Endpoint Resolution
-
-Resolve endpoints using `enterprise.json`, `--dev`, default production, and `--endpoint <url>` with the same precedence as `/knowz-setup`.
-
-## Instructions
-
-1. Check for an existing API key in `KNOWZ_API_KEY`, `~/.codex/config.toml`, `.gemini/settings.json`, and `.mcp.json`.
-   - If one already exists, offer `/knowz-setup` instead of creating another account.
-2. Collect name (split into first/last), email, and password one field at a time.
-3. Call the registration API:
-   ```bash
-   curl -s -X POST {api_endpoint}/users/register \
-     -H "Content-Type: application/json" \
-     -d '{"username":"{email}","email":"{email}","password":"{password}","firstName":"{firstName}","lastName":"{lastName}","registrationSource":"knowzcode","returnPersonalApiKey":true}'
-   ```
-4. Extract the API key from `data.personalApiKey` in the response.
-5. Configure Codex using the shared MCP command or `~/.codex/config.toml` block from `/knowz-setup`.
-   - Use `KNOWZ_API_KEY` as the bearer token env var.
-   - If you cannot safely persist the environment variable from the current Codex session, tell the user exactly what to set and continue.
-6. Generate `knowz-vaults.md` for the newly created vault.
-7. Tell the user to restart Codex after configuration.
+1. Check whether Knowz already works: a Knowz `list_vaults` tool is available, or `knowz whoami` succeeds. If so, say which account is connected and point to `/knowz-setup` for vault routing. Do not create another account.
+2. If `enterprise.json` exists in the project root, the user's administrator provides the account. Say so and stop.
+3. Otherwise ask the user to create the account at https://app.knowz.io/register. Accounts cannot be created from here: sign-up records legal acknowledgements that each person must accept themselves.
+4. Never ask for a password in chat.
+5. When they have signed up, continue with `/knowz-setup`.
 ```
 
 #### .agents/skills/knowz-status/SKILL.md
@@ -298,19 +340,33 @@ Resolve endpoints using `enterprise.json`, `--dev`, default production, and `--e
 ```markdown
 ---
 name: knowz-status
-description: "Check Knowz MCP health, Codex shared configuration, vault routing, and pending captures. Use for diagnostics, setup verification, or troubleshooting."
+description: "Check the Knowz connection, Codex shared configuration, vault routing, and pending captures. Use for diagnostics, setup verification, or troubleshooting."
 ---
 <!-- Generated by knowz-mcp vX.Y.Z -->
 
 # /knowz-status - Check Status
 
-Inspect Knowz MCP health and configuration.
+Inspect the Knowz connection and configuration.
+
+## Connection
+
+Knowz is reachable over the `knowz` CLI (`knowz whoami` exits `0`) or over Knowz MCP tools. Both are equally supported. Use the **Connection** recorded for the vault in `knowz-vaults.md`; for `cli:<profile>`, add `--profile <profile>` to every `knowz` command. If the recorded connection does not work on this machine (a missing profile exits `3`), use another one whose vault list contains the recorded ID. With no record, use whichever one works.
+
+Steps below name MCP tools as `mcp__knowz__<tool>`; the server may have another name. Over the CLI, run instead:
+
+- `list_vaults` → `knowz vault list --json`
 
 ## Instructions
 
-1. Check whether Knowz tools such as `mcp__knowz__list_vaults` are available.
-2. If available, call `mcp__knowz__list_vaults` with `includeStats: true`.
-3. Check configuration locations:
+1. Check the CLI (`command -v knowz`, then `knowz whoami`; exit `3` means signed out, `4` means the server cannot be reached) and whether a Knowz `list_vaults` tool is available under any server name. Say "not connected" only when neither works.
+2. List the vaults over the connection that works. Over MCP, call `mcp__knowz__list_vaults` with `includeStats: true`.
+   - If the call fails with a **protocol error**, report the exact diagnosis:
+     - JSON-RPC `-32022` (unsupported protocol version): the server speaks MCP `2024-11-05` through `2026-07-28` over Streamable HTTP — update Codex or the self-hosted Knowz MCP image.
+     - JSON-RPC `-32020` (header mismatch, HTTP 400): a proxy or gateway is stripping/rewriting `Mcp-Method` / `Mcp-Name` headers; forward `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, and `Authorization` unchanged.
+     - JSON-RPC `-32601` on `initialize` or `ping`: client bug on `2026-07-28` (stateless revision removed both methods).
+     - HTTP `405` on `GET /mcp`: expected — the server keeps no SSE stream open (`2026-07-28` uses `subscriptions/listen`).
+   - Under `2026-07-28`, every request authenticates on its own (no session fallback; keep `bearer_token_env_var` set), and `tools/list` is cacheable for up to 5 minutes (restart Codex to pick up newly released tools immediately).
+3. If MCP is configured or the user asks about it, check these locations for presence only, and never print a token:
    - `enterprise.json`
    - `KNOWZ_API_KEY` environment variable
    - `~/.codex/config.toml` for `[mcp_servers.knowz]`
@@ -320,12 +376,11 @@ Inspect Knowz MCP health and configuration.
 4. Read `knowz-vaults.md` if present and validate listed vault IDs against the server response.
 5. Count pending items in `knowz-pending.md` if it exists.
 6. Report:
-   - MCP connection status
-   - configured endpoint and token-env status
+   - connection: CLI, MCP server name, or not connected
+   - for MCP, the configured endpoint and whether the token variable is set
    - server vault count and names
    - vault routing file health
    - pending capture count
-   - protocol compatibility notes (Streamable HTTP `/mcp`, MCP `2024-11-05` through `2026-07-28`; `2026-07-28` caches `tools/list` for up to 5 minutes with scope `private`; JSON-RPC `-32022` means unsupported protocol version, `-32020`/HTTP `400` means a proxy stripped `Mcp-Method`/`Mcp-Name`, `-32601` on `initialize`/`ping` means a `2026-07-28` client sent a removed method, HTTP `405` on `GET /mcp` is expected; server-served `io.modelcontextprotocol/skills` playbooks coexist with local plugin skills)
    - actionable fixes for stale or missing config
 ```
 
@@ -334,24 +389,54 @@ Inspect Knowz MCP health and configuration.
 ```markdown
 ---
 name: knowz-flush
-description: "Flush queued knowledge operations (create, amend, update) from knowz-pending.md into Knowz vaults. Use when the user wants to sync deferred writes after MCP access is restored."
+description: "Flush idempotent queued knowledge operations (create, amend, update) from the canonical project-root knowz-pending.md queue, including safe migration of legacy KnowzCode captures."
 ---
 <!-- Generated by knowz-mcp vX.Y.Z -->
 
 # /knowz-flush - Process Pending Captures
 
-Drain the canonical project-root `knowz-pending.md` queue into Knowz vaults, including safe migration from legacy `knowzcode/pending_captures.md`. Replay is bound to `Operation`, a stable `Idempotency Key`, the exact vault, and (for amend/update) the exact `KnowledgeId`; never downgrade a mutation to create.
+Drain the canonical project-root `knowz-pending.md` queue into Knowz vaults. Each queued block declares an `Operation` (`create`, `amend`, or `update`) and an `Idempotency Key`. Never replay an amend/update as create.
 
 If `enterprise.json` exists in the project root, use its `brand` value instead of "Knowz" in user-facing text.
 
+## Connection
+
+Knowz is reachable over the `knowz` CLI (`knowz whoami` exits `0`) or over Knowz MCP tools. Both are equally supported. Use the **Connection** recorded for the vault in `knowz-vaults.md`; for `cli:<profile>`, add `--profile <profile>` to every `knowz` command. If the recorded connection does not work on this machine (a missing profile exits `3`), use another one whose vault list contains the recorded ID. With no record, use whichever one works. When both work and none is recorded, they may be different accounts: write only through the one whose vault list contains the target vault's ID, with the ID taken from `knowz-vaults.md` or the user, and ask otherwise. A write that timed out may still have been applied, so look for it before you send it again.
+
+Steps below name MCP tools as `mcp__knowz__<tool>`; the server may have another name. Over the CLI, run instead:
+
+- `search_knowledge` → `knowz search "<query>" --vault <id> --limit <n> --json`
+- `get_knowledge_item` → `knowz knowledge get <id> --content --json`
+- `create_knowledge` → `knowz knowledge create "<title>" --file <path> --vault <id> --tag <t> --json`
+- `amend_knowledge_async` and its status poll → `knowz knowledge amend <id> "<change>" --wait --json`. It exits `0` even on failure; it worked only when the JSON says `"status": "completed"`. If it reports "API route was not found", follow "Amending" in `$knowz-cli`
+- `update_knowledge` → `knowz knowledge update <id> --file <path> --json`
+
 ## Instructions
 
-1. Read both queue locations. Normalize keyless canonical blocks and migrate legacy blocks losslessly: map `Target Vault Type` to `Target Vault`, `Content` to `Payload`, preserve identity/metadata, and derive a deterministic key from operation, target identity, vault, source, intent, and title. Append a converted legacy block before removing its source. A reused key with different mutation content is `IDEMPOTENCY_KEY_COLLISION`; mutate none of that group.
-2. Parse canonical blocks. Require `Operation`, `Idempotency Key`, `Target Vault`, and `Payload`; require `KnowledgeId` for amend/update. A missing legacy operation may become create only when no existing-item identity/action is present and the create payload is complete. Preserve but never write `Queue Status: superseded` blocks.
-3. Resolve one unambiguous vault and verify all operation-specific MCP/search/get tools before mutation. Missing tools, malformed blocks, and ambiguous targets stay queued.
-4. Preflight each idempotency group. For create, one exact semantic/content match reconciles success, no match permits create, and conflicts/multiple matches stay queued. For amend/update, fetch the exact `KnowledgeId`; already-applied content reconciles success, a missing target stays queued, and no path falls through to create. For amend, prefer `mcp__knowz__amend_knowledge_async` (with a deterministic GUID `amendRequestId`) and poll `mcp__knowz__get_amend_request_status` until `completed` before removing the block from the queue (fall back to legacy `mcp__knowz__amend_knowledge` only if the async tool is unavailable); leave `staleBase`, `failed`, or `cancelled` blocks queued and report `lastError`.
-5. Execute each eligible logical mutation at most once. Remove byte-equivalent blocks from both queues only after confirmed success or reconciliation. If cleanup cannot be confirmed, stop and report the key so retry repeats preflight safely.
-6. Report created/amended/updated and reconciled counts, migrated and superseded counts, plus every remaining key grouped by collision, malformed block, ambiguous/missing target, unavailable tool, or MCP failure.
+1. Read both queue locations before doing anything:
+   - Canonical: `knowz-pending.md` in the project root.
+   - Legacy migration source: `knowzcode/pending_captures.md`.
+   If neither contains a `---`-delimited capture block, report that there is nothing to flush and stop.
+2. **Normalize and migrate legacy blocks without loss:**
+   - Treat any keyless block in project-root `knowz-pending.md` as a legacy producer block. Normalize it in place before replay; do not reject queues produced by older `/knowz save`, `/knowz amend`, or `/knowz auto` versions.
+   - Map `Target Vault Type` to canonical `Target Vault`; the value remains a routing token resolved through `knowz-vaults.md`.
+   - If `Payload` is missing but legacy `Content` exists, map `Content` to `Payload`. A block with neither is malformed and remains untouched.
+   - Preserve `Operation`, `KnowledgeId`, `Semantic Key`, `Intent`, `Category`, `Source`, title, and payload exactly.
+   - Preserve an existing `Idempotency Key`. If absent, create a stable migration key from the exact operation, `KnowledgeId` or semantic key, target-vault token, intent, source, and title. Never include migration time or attempt number.
+   - If that key already exists canonically with identical mutation content, treat the legacy block as an already-migrated duplicate. If the same key has different operation, target, identity, or payload, leave both blocks untouched and report `IDEMPOTENCY_KEY_COLLISION`.
+   - For a keyless canonical-root block, insert and confirm the derived key before any write. For a nested legacy block, append a converted block to `knowz-pending.md` before removing its legacy source block. Remove the legacy block only after the canonical append is confirmed. Keep the legacy file itself as a deprecation notice when empty.
+3. Parse canonical blocks. A block starts at a `---` line that is followed by a `### {timestamp} -- {title}` heading, and runs to the last `---` line before the next such start or the end of the file. Any other `---` line belongs to the payload; never cut a payload there. Required fields are `Operation`, `Idempotency Key`, `Target Vault`, and `Payload`; `KnowledgeId` is additionally required for `amend`/`update`. `Queue Status` defaults to `pending`; `superseded` blocks are preserved but MUST NOT be written. `Semantic Key`, `Intent`, `Category`, and `Source` are optional metadata. A missing `Operation` may migrate as `create` only when the legacy block has no `KnowledgeId`, no amend/update action, and contains a complete create payload; otherwise leave it queued as malformed.
+4. Group blocks by `Idempotency Key`:
+   - Byte-equivalent logical mutations are one retry group and are executed at most once.
+   - A key reused for different operation, identity, target, or payload is a collision. Execute none of that group.
+5. Read `knowz-vaults.md` and resolve `Target Vault` as an explicit ID/name or configured routing token. When the value is `ask`, empty, or fits several vaults, ask the user, write the chosen ID into the block, and derive its key again; without an answer, leave the block queued.
+6. Verify that the connection can do the queued operations before processing them; the CLI can do all of them. Create replay also requires a Knowz search capability; amend replay requires `get_knowledge_item` plus `amend_knowledge_async` + `get_amend_request_status` (or legacy `amend_knowledge` on older servers); update replay requires `get_knowledge_item` plus `update_knowledge`. If a required tool is unavailable, leave that operation queued rather than weakening replay safety.
+7. Preflight every retry group before mutation:
+   - **create:** search the resolved vault by the exact title and compare content/semantic identity. One materially identical item means the operation already succeeded; count it as idempotently reconciled. No match permits create. A similar-title item with conflicting content or multiple plausible matches is ambiguous and remains queued.
+   - **amend:** fetch `KnowledgeId`. If missing, leave queued as `MISSING_AMEND_TARGET`; never create. If the requested delta is already reflected exactly, count it as reconciled. If applicability is ambiguous, leave queued for review; otherwise call `amend_knowledge_async` (passing a deterministic GUID `amendRequestId`) and poll `get_amend_request_status` until `completed` (falling back to legacy `amend_knowledge` only on older servers). Leave `staleBase`, `failed`, or `cancelled` blocks queued and report `lastError`.
+   - **update:** fetch `KnowledgeId`. If missing, leave queued as `MISSING_UPDATE_TARGET`; do not silently create during replay. If the full replacement is already reflected, count it as reconciled. If the item's `updatedAt` is later than the block's timestamp, show the user both versions, because an update replaces the whole body, and ask whether to send the queued one, merge it as an amend, or drop the block; without an answer, leave it queued. Otherwise call update once.
+8. After a confirmed success or idempotent reconciliation, remove every byte-equivalent block in that retry group from both queue files. If mutation succeeds but queue cleanup cannot be confirmed, stop and report the exact key so the next run performs the preflight again.
+9. Report newly created/amended/updated counts, idempotently reconciled counts, migrated legacy count, superseded/quarantined count, and every remaining key grouped by collision, malformed block, ambiguous target, missing target, unavailable tool, or failed write.
 ```
 
 #### .agents/skills/knowz-amend/SKILL.md
@@ -369,44 +454,79 @@ Patch an existing Knowz knowledge item with just the change the user describes. 
 
 If `enterprise.json` exists in the project root, use its `brand` value instead of "Knowz" in user-facing text.
 
+## Routing
+
+If the user hands over a **complete new body** or explicitly asks to "replace" or "rewrite" the entry, use `/knowz-save` with "Replace existing item" instead — that path calls `update_knowledge`.
+
+If the target item does not exist yet, use `/knowz-save` — amend cannot create new items.
+
+## Connection
+
+Knowz is reachable over the `knowz` CLI (`knowz whoami` exits `0`) or over Knowz MCP tools. Both are equally supported. Use the **Connection** recorded for the vault in `knowz-vaults.md`; for `cli:<profile>`, add `--profile <profile>` to every `knowz` command. If the recorded connection does not work on this machine (a missing profile exits `3`), use another one whose vault list contains the recorded ID. With no record, use whichever one works. When both work and none is recorded, they may be different accounts: write only through the one whose vault list contains the target vault's ID, with the ID taken from `knowz-vaults.md` or the user, and ask otherwise. A write that timed out may still have been applied, so look for it before you send it again.
+
+Steps below name MCP tools as `mcp__knowz__<tool>`; the server may have another name. Over the CLI, run instead:
+
+- `search_knowledge` → `knowz search "<query>" --vault <id> --limit <n> --json`
+- `get_knowledge_item` → `knowz knowledge get <id> --content --json`
+- `amend_knowledge_async` and its status poll → `knowz knowledge amend <id> "<change>" --wait --json`. It exits `0` even on failure; it worked only when the JSON says `"status": "completed"`. If it reports "API route was not found", follow "Amending" in `$knowz-cli`
+
 ## Instructions
 
 1. Read `knowz-vaults.md` from the project root if it exists.
-2. Parse the user's change. Strip any `--id <knowledgeId>` flag and remember the value.
-3. Resolve the target item:
-   - If `--id` was provided -> call `mcp__knowz__get_knowledge_item(id)` to confirm it exists and fetch title + vault.
-   - If no `--id` -> extract the subject and call `mcp__knowz__search_knowledge` scoped to the matching vault with `limit: 5`. One clear match -> use it. Multiple plausible matches -> show top 3 and ask. Zero matches -> suggest `/knowz-save` and stop.
-4. Confirm the change with the user before writing. Proceed only on explicit yes.
-5. Before writing, require the exact non-empty target `KnowledgeId` and derive a stable, content-bound idempotency key from `amend | canonical target vault | KnowledgeId | normalized title | normalized delta hash`. If the ID is absent, return `MISSING_AMEND_IDENTITY` and stop. Reuse the same key on retry; do not include timestamps, session IDs, or attempt numbers.
-6. Call `mcp__knowz__amend_knowledge_async` with `id`, `instruction` (the delta only — do NOT send full prior content), and a deterministic GUID `amendRequestId` so retries deduplicate safely on `(tenant, amendRequestId)`. *(Fall back to deprecated `mcp__knowz__amend_knowledge` only on older self-hosted servers where `amend_knowledge_async` is unavailable.)*
-7. Poll `mcp__knowz__get_amend_request_status` with `amendRequestId` (and optional `knowledgeId`) until a terminal state (the server does not use `io.modelcontextprotocol/tasks`):
-   - `completed` -> proceed to Step 10.
-   - `staleBase` -> the item changed concurrently; re-read via `mcp__knowz__get_knowledge_item(id)`, verify whether the delta still applies, and confirm with the user before submitting a fresh `amendRequestId`.
-   - `failed` / `cancelled` -> report `lastError`; do NOT silently create a new item.
-8. If the server reports the target is missing, do NOT fall through to create a new item. Report the missing-target conflict and suggest `/knowz-save` as the next step.
-9. If MCP write fails transiently, read `knowz-pending.md` first. Treat an existing block with the same key and byte-equivalent normalized mutation content as already queued. If the same key identifies different content, report `IDEMPOTENCY_KEY_COLLISION`, append nothing, and fail closed. Otherwise append one canonical block. Wrap the block in `---` delimiters — the flush parser splits on them.
-
+2. Parse the user's change from the request. Strip any `--id <knowledgeId>` flag and remember the value.
+3. **Resolve the target item:**
+   - If `--id` was provided → call `mcp__knowz__get_knowledge_item(id)` to confirm the item exists and fetch its title + vault for the confirmation step.
+   - If no `--id` → extract the subject of the change (what entry the user is referring to) and call `mcp__knowz__search_knowledge` scoped to the vault routing rules in `knowz-vaults.md` with `limit: 5`.
+     - One clear match → use it.
+     - Multiple plausible matches → present the top 3 with titles and snippets and ask the user which one.
+     - Zero matches → report no matching item was found and suggest `/knowz-save` instead. Stop.
+4. **Confirm the change with the user before writing:**
    ```
+   Amending in {Vault Name}:
+     Title:  {existing title}
+     Change: {user's requested change}
+   ```
+   Proceed only on explicit yes.
+5. Resolve one stable `Idempotency Key` from `amend`, the resolved target vault, `KnowledgeId`, normalized title, and a digest of the exact delta, plus a deterministic GUID `amendRequestId` for the server retry key. Neither may contain a timestamp, retry count, agent/session ID, or attempt number. Reuse them for every retry.
+6. **Call `mcp__knowz__amend_knowledge_async`** with:
+   - `id`: the resolved KnowledgeId
+   - `instruction`: the concise natural-language delta expressing the user's change. Do NOT send the full prior content.
+   - `amendRequestId`: the GUID retry key from Step 5
+   *(Fall back to deprecated `mcp__knowz__amend_knowledge(id, instruction)` only if `amend_knowledge_async` is unavailable on an older self-hosted server.)*
+7. **Poll `mcp__knowz__get_amend_request_status`** with the returned `amendRequestId` (and optional `knowledgeId`) until `status` reaches a terminal state (the server does not use `io.modelcontextprotocol/tasks`):
+   - `completed` → proceed to Step 10.
+   - `staleBase` → the item changed concurrently; re-fetch `mcp__knowz__get_knowledge_item(id)`, verify whether the delta still applies, and confirm with the user before submitting a new `amendRequestId`.
+   - `failed` / `cancelled` → report `lastError` clearly and do NOT silently create a new item.
+8. **If the server reports the target is missing** (deleted concurrently, bad id): do NOT silently fall through to create a new item. Report the missing-target conflict and offer `/knowz-save` as the next step.
+9. **If the write fails transiently** (server unreachable, auth expired), read `knowz-pending.md` first and append a canonical block only when the same key/content is absent. The same key with different mutation content is a collision and MUST fail closed. Wrap the block in `---` delimiters — the flush parser splits on them.
+
+   ```markdown
    ---
 
    ### {timestamp} -- Amend: {existing title}
    - **Operation**: amend
-   - **Idempotency Key**: {stable content-bound mutation key}
+   - **Idempotency Key**: {stable key resolved before the mutation}
    - **Queue Status**: pending
    - **KnowledgeId**: {id}
    - **Category**: {category}
    - **Target Vault**: {vault}
    - **Source**: knowz-amend
    - **Payload**:
-   {the delta only}
+   {the delta only — not the full prior body}
 
    ---
    ```
 
-   Report: "Queued to knowz-pending.md — run /knowz-flush when MCP is available."
-10. Report success with title, vault, and a short summary of what was patched.
+   Report: "Queued to knowz-pending.md — run /knowz-flush when Knowz is reachable."
+10. **Report success:**
+   ```
+   Knowledge amended!
+     Title:  {title}
+     Vault:  {vault}
+     Change: {short summary of what was patched}
+   ```
 
-If Knowz MCP tools are unavailable, report: "{brand} MCP not connected. Run /knowz-setup and restart Codex."
+If neither the CLI nor a Knowz MCP tool works, queue the change as in step 9 when you have its `KnowledgeId`, then report: "{brand} is not connected. Run /knowz-setup."
 ```
 
 #### .agents/skills/knowz-auto/SKILL.md
@@ -422,14 +542,24 @@ description: "Lightweight Knowz intent routing for Codex. Use when the user's me
 
 Treat this as a lightweight helper skill for Codex. Codex may surface it when a message looks like Knowz query, save, or amend intent, but do not assume guaranteed background auto-execution.
 
+## Connection
+
+Knowz is reachable over the `knowz` CLI (`knowz whoami` exits `0`) or over Knowz MCP tools. Both are equally supported. Use the **Connection** recorded for the vault in `knowz-vaults.md`; for `cli:<profile>`, add `--profile <profile>` to every `knowz` command. If the recorded connection does not work on this machine (a missing profile exits `3`), use another one whose vault list contains the recorded ID. With no record, use whichever one works. When both work and none is recorded, they may be different accounts: write only through the one whose vault list contains the target vault's ID, with the ID taken from `knowz-vaults.md` or the user, and ask otherwise. A write that timed out may still have been applied, so look for it before you send it again.
+
+Steps below name MCP tools as `mcp__knowz__<tool>`; the server may have another name. Over the CLI, run instead:
+
+- `search_knowledge` → `knowz search "<query>" --vault <id> --limit <n> --json`
+- `ask_question` → `knowz ask "<question>" --vault <id> --json` (`--research` for `researchMode: true`)
+- `amend_knowledge_async` and its status poll → `knowz knowledge amend <id> "<change>" --wait --json`. It exits `0` even on failure; it worked only when the JSON says `"status": "completed"`. If it reports "API route was not found", follow "Amending" in `$knowz-cli`
+
 ## Instructions
 
 1. Read `knowz-vaults.md` if it exists.
 2. Ignore clear build-only requests such as "fix this bug", "add a test", or "implement this feature".
 3. Classify the message:
-   - Query intent: "why did we", "what is our convention", "did we already", "have we done this before"
-   - Save intent: "we decided", "I learned", "the workaround is", "save this", "capture this"
-   - Amend intent: "update the X entry to...", "fix the typo in the X note", "append Y to the X entry", "change the tag on X", "amend this in the vault" — the user references an item that already exists and describes a delta, not a brand-new insight.
+   - **Query intent:** "why did we", "what is our convention", "did we already", "have we done this before"
+   - **Save intent:** "we decided", "I learned", "the workaround is", "save this", "capture this"
+   - **Amend intent:** "update the X entry to...", "fix the typo in the X note", "append Y to the X entry", "change the tag on X", "amend this in the vault", "edit the X in knowz"; the user references an item that **already exists** and describes a **delta**, not a brand-new insight.
 4. If query intent matches a configured vault rule:
    - run a lightweight direct `mcp__knowz__search_knowledge` or `mcp__knowz__ask_question` call from the current agent
    - weave successful findings into the response naturally
@@ -438,33 +568,493 @@ Treat this as a lightweight helper skill for Codex. Codex may surface it when a 
    - if they agree, hand off to the same workflow as `/knowz-save`
 6. If amend intent matches a configured vault rule:
    - call `mcp__knowz__search_knowledge` scoped to the matched vault (`limit: 5`) to locate the target item
-   - one match -> proceed; multiple -> ask the user which; zero -> suggest `/knowz-save`
-   - confirm the target title and the proposed delta with the user — never auto-amend
-   - require the exact non-empty target `KnowledgeId`; if it is absent, return `MISSING_AMEND_IDENTITY` and stop without queuing or creating
-   - derive a stable, content-bound idempotency key from `amend | canonical target vault | KnowledgeId | normalized title | normalized delta hash`; retries reuse it, and the key must not contain a timestamp, session ID, or attempt number
-   - on agreement, call `mcp__knowz__amend_knowledge_async` with `id` (resolved item ID), `instruction` (the delta only), and a client-generated GUID `amendRequestId`, then poll `mcp__knowz__get_amend_request_status(amendRequestId, knowledgeId)` until terminal state (`completed` / `staleBase` / `failed` / `cancelled`). Fall back to deprecated `mcp__knowz__amend_knowledge` only on older servers where the async tool is unavailable. On `staleBase` or `failed`, report the reason and never create a new item.
-   - if the server reports the target is missing, report the conflict and suggest `/knowz-save` — do NOT silently recreate
-   - if the MCP call fails transiently (server unreachable, auth expired), read `knowz-pending.md` first. An identical key plus byte-equivalent normalized mutation is already queued; the same key with different content is `IDEMPOTENCY_KEY_COLLISION` and must fail closed without appending. Otherwise queue the amend once using the canonical format so `/knowz-flush` can replay it. Wrap the block in `---` delimiters.
-     ```
-     ---
-
-     ### {ISO timestamp} -- Amend: {existing title}
-     - **Operation**: amend
-     - **Idempotency Key**: {stable content-bound mutation key}
-     - **Queue Status**: pending
-     - **KnowledgeId**: {id}
-     - **Category**: {category}
-     - **Target Vault**: {vault name}
-     - **Source**: knowz-auto
-     - **Payload**:
-     {the delta only}
-
-     ---
-     ```
-     Report: "Queued to knowz-pending.md — run /knowz-flush when MCP is available."
-7. Never auto-save, never auto-amend, never store workflow handoffs, never block the main task, do not spawn helper reader/writer agents for this path, and do nothing if Knowz tools are unavailable.
+   - if exactly one clear match -> proceed. If multiple plausible matches -> present the top 3 with titles/snippets and ask the user which one. If zero matches -> say so and offer `/knowz-save` instead.
+   - confirm the change with the user: show the target item title and the proposed delta; never auto-amend
+   - before the mutation, derive a stable `Idempotency Key` from `amend`, the resolved vault, `KnowledgeId`, normalized title, and an exact-delta digest; exclude timestamps, retries, agent/session IDs, and attempt numbers
+   - if the user agrees, call `mcp__knowz__amend_knowledge_async` with the resolved `id`, `instruction` (the delta only, not a synthesized full body), and a GUID `amendRequestId`, then poll `mcp__knowz__get_amend_request_status` until a terminal state (`completed` / `staleBase` / `failed` / `cancelled`). Fall back to deprecated `mcp__knowz__amend_knowledge` only if `amend_knowledge_async` is unavailable on an older server. On `staleBase` or `failed`, report the reason and never fall through to create.
+   - if the call fails transiently, read `knowz-pending.md` and queue the amend once using the canonical fields `Operation`, `Idempotency Key`, `Queue Status`, `KnowledgeId`, `Target Vault`, `Source`, and `Payload`; an identical key/content is already queued, while a key collision fails closed
+7. Never auto-save, never auto-amend, never store workflow handoffs, never block the main task, do not spawn helper reader/writer agents for this path, and do nothing if neither the CLI nor Knowz MCP tools work.
 
 Workflow continuity belongs to KnowzCode (`/knowzcode:regroup` and `/knowzcode:continue`). Knowz should only receive durable learnings extracted from the work, such as decisions, patterns, workarounds, conventions, and architecture findings.
+```
+
+#### .agents/skills/knowz-cli/SKILL.md
+
+```markdown
+---
+name: knowz-cli
+description: "Use the knowz CLI for knowledge operations — search, ask, create/list/get/amend knowledge, comments and versions, vaults, live chat, file attachment, local code indexing/chunking/graph, agent memory capture/recall, ingestion, sync, backup/restore, Model-3 CMEK, public selfhosted setup, and contracted portable deployments. Use this whenever you'd otherwise reach for the knowz MCP tools (mcp__knowz__*), when the MCP server is unauthenticated/unavailable, or for any local-first (offline) knowledge work."
+---
+
+# knowz CLI (MCP-free knowledge operations)
+
+You are operating the **`knowz` CLI** — the direct-to-REST, local-first command-line client. Use it
+**for compatible endpoint operations**. It needs no MCP OAuth: cloud commands use the
+credential you set with `knowz login`; local commands (`index`, `ingest`, `local`, `capture`,
+`recall`, `cmek`, `web`) need no auth at all.
+
+When the user asks to search/ask/create/list knowledge, browse vaults, chat, attach a file, index a
+repo, ingest files, or sync — **prefer this CLI over MCP tools**.
+
+## Step 1 — Resolve the `knowz` binary (once per session)
+
+Resolve a function that preserves argument boundaries and paths with spaces. This does not
+start or install a server. Use the existing profile when querying an existing endpoint.
+
+```bash
+if command -v knowz >/dev/null 2>&1; then
+  knowz_cmd() { command knowz "$@"; }
+elif [ -f cli/packages/cli/bin/run.js ]; then
+  KNOWZ_REPO_BIN="$(pwd)/cli/packages/cli/bin/run.js"
+  knowz_cmd() { node "$KNOWZ_REPO_BIN" "$@"; }
+else
+  echo "Knowz CLI is not installed" >&2
+fi
+knowz_cmd --version
+```
+
+PowerShell:
+
+```powershell
+if (Get-Command knowz -ErrorAction SilentlyContinue) {
+  function knowz_cmd { & knowz @args }
+} elseif (Test-Path './cli/packages/cli/bin/run.js') {
+  $script:KnowzRepoBin = (Resolve-Path './cli/packages/cli/bin/run.js').Path
+  function knowz_cmd { & node $script:KnowzRepoBin @args }
+} else {
+  throw 'Knowz CLI is not installed'
+}
+knowz_cmd --version
+```
+
+If it is not installed, use **Node >=22** and install it globally from npm:
+
+```bash
+npm i -g @knowzai/cli@0.5.14
+```
+
+That is the whole command — run it on its own. Do not append an alternative to it: npm treats
+every extra word as another package name, so `npm i -g @knowzai/cli@0.5.14 or cd cli` silently installs
+the unrelated registry packages `or`, `cd`, and `cli` (the last drags in the deprecated
+`glob@7`/`inflight` chain).
+
+The npm package is `@knowzai/cli` (scoped). Do **not** install the unscoped `knowz` package — that
+name belongs to an unrelated icon-set library.
+
+Inside a `knowz-platform` checkout you can build from source **instead** (a separate,
+two-step alternative — never combined with the `npm i -g` line above):
+
+```bash
+cd cli
+pnpm install
+pnpm build
+```
+
+From that `cli` directory invoke `node packages/cli/bin/run.js`, or return to the repository root before resolving the function above.
+
+## Step 2 — Use `--json` for anything you need to parse
+
+Every command supports `--json` (single JSON document on stdout; logs go to stderr). Pipe to `jq`.
+Human mode (no `--json`) is fine when you're just showing the user.
+
+## Global flags and exit codes
+
+Every command accepts `--profile <name>`, `--api-url <url>`, `--vault <id|name>`, `--json`, and
+`-v/--verbose`.
+
+Exit codes are meaningful — branch on them rather than scraping text:
+
+| Code | Meaning |
+|---|---|
+| `0` | success |
+| `2` | usage / validation error |
+| `3` | auth — run `knowz_cmd login` |
+| `4` | API or transport error |
+| `5` | not found |
+| `1` | unexpected |
+
+## MCP tool → CLI command map
+
+| Instead of MCP tool | Run |
+|---|---|
+| `search_knowledge` / `advanced_search` | `knowz_cmd search "<query>" [--vault <id\|name>] [--limit N] --json` |
+| `ask_question` | `knowz_cmd ask "<question>" [--vault <id\|name>] [--research] [--shared] --json` |
+| `create_knowledge` | `knowz_cmd knowledge create "<title>" --content "<text>" [--type Note\|Document\|Code\|Link\|File] [--tag t] [--vault v]` (or `--file <path>` / pipe stdin) |
+| `update_knowledge` | `knowz_cmd knowledge update <id> [--title] [--content\|--file] [--tag ...] [--vault]` |
+| `amend_knowledge` / `amend_knowledge_async` | `knowz_cmd knowledge amend <id> "<instruction>" [--wait]` |
+| `get_knowledge_item` | `knowz_cmd knowledge get <id> [--content] --json` |
+| `list_knowledge_items` / `count_knowledge` | `knowz_cmd knowledge list [--vault v] [--type T] [--tag t] [--page N --page-size M] --json` |
+| `get_version_history` | `knowz_cmd knowledge versions <id> --json` |
+| `add_comment` / `list_comments` | `knowz_cmd knowledge comment <id> "<text>"` / `knowz_cmd knowledge comments <id> --json` |
+| `upload_file` / `attach_files` | `knowz_cmd knowledge attach <id> <files...> [--content-type <mime>]` |
+| `list_vaults` | `knowz_cmd vault list --json` |
+| `list_vault_contents` | `knowz_cmd vault contents <id\|name> --json` |
+| `create_vault` | `knowz_cmd vault create "<name>" [--description] [--vault-type]` |
+| `find_entities` | `knowz_cmd entities find <type> [--query q] --json` |
+| `list_topics` | `knowz_cmd topics list --json` |
+| `get_statistics` | `knowz_cmd stats --json` |
+| (live chat) | `knowz_cmd chat "<message>" [--vault v] [--mode <mode>] --json` |
+| knowledge status | `knowz_cmd knowledge status <id> --json` |
+
+### Amending
+
+`knowz knowledge amend <id> "<instruction>" --wait --json` exits `0` even when the amendment failed.
+It worked only when the JSON says `"status": "completed"`, or is the amended item itself on older
+servers. After a timeout, read the item before you try again: the change may already be there.
+
+Some Knowz servers, including the hosted one at the time of writing, do not offer the route this
+command calls, and it fails with "API route was not found". It is not a problem with the user's CLI
+version. Make the same edit another way:
+
+1. If Knowz MCP tools reach the same vault, use `amend_knowledge_async` there.
+2. Otherwise edit the item yourself. `update` replaces the whole body, so protect other people's changes:
+   - Run `knowz knowledge get <id> --content --json` and keep its `content` as the base. Write it to a
+     temporary file and apply only the requested change.
+   - Read the item again. If its `content` is no longer the base, start over from the new content.
+   - Send it at once with `knowz knowledge update <id> --file <path> --json`, then read the item to confirm.
+
+## Local-first (no cloud, no MCP) — the CLI's superpower
+
+| Task | Run |
+|---|---|
+| Index a repo/dir (tree-sitter chunking + code graph) | `knowz_cmd index scan <path> [--force]` |
+| Local semantic search over indexed code | `knowz_cmd index search "<query>" [--limit N] --json` |
+| Code-graph stats / top symbols | `knowz_cmd index graph --json` |
+| Bind a checkout and emit agent context | `knowz_cmd repo setup` · `knowz_cmd repo context [--inject]` |
+| Ingest arbitrary files into the local store | `knowz_cmd ingest add <paths...> [--type] [--tag]` |
+| Local store info / init / reset | `knowz_cmd local info\|init\|reset --json` |
+| Agent memory (Claude Code hooks) | `knowz_cmd hooks install` · `knowz_cmd capture observe` · `knowz_cmd recall [--inject]` |
+| Browser dashboard (stats/search/graph) | `knowz_cmd web` (prints a localhost URL) |
+
+## Auth, sync, encryption, Postgres, platform
+
+- **Auth:** `knowz_cmd login --sso` (browser SSO) · `knowz_cmd login` (paste an API key, register, or self-hosted) · `knowz_cmd whoami` ·
+  `knowz_cmd auth status`.
+- **Sync local ↔ cloud:** `knowz_cmd sync status|pull|push|run`, with `sync conflicts|resolve|recover`
+  when a run reports conflicts.
+- **Model-3 CMEK** (cloud stores ciphertext only): `knowz_cmd cmek init` then sync — push encrypts,
+  pull decrypts locally.
+- **Local Postgres + pgvector** (optional, scales the local store): `knowz_cmd pg up` auto-provisions a
+  local cluster and points the profile at it, so all `index`/`ingest`/`sync`/`local` commands then
+  use Postgres. Stop with `knowz_cmd pg down`.
+- **Public selfhosted:** `knowz_cmd up` opens browser-guided local setup. No commercial
+  license is required. Use `--help` to confirm the installed version supports a desired option.
+- **Managed runtimes:** when available in the inventory below, `knowz_cmd runtime status`,
+  `logs`, `doctor`, `upgrade`, and `destroy` target the recorded edition. `up`, `down`,
+  `backup`, and `restore` are edition-aware in releases advertising that support.
+  Legacy `platform *` commands explicitly manage the contracted portable edition.
+- **Contracted portable:** explicit `--edition portable` requires active contracted platform
+  artifact rights. Paid SaaS alone, registry credentials, mirrors, `--offline`, or `--preloaded`
+  do not grant those rights. Expiry blocks new image acquisition; data export/backup/stop
+  remain available according to the existing runtime contract.
+- **Endpoint compatibility:** selfhosted supports a smaller API surface. Check endpoint
+  capabilities and distinguish unsupported features from authentication failures. Never
+  promise every cloud command works against every Knowz endpoint, or move a stored key to
+  another API origin when overriding `--api-url`.
+
+## Guidance
+
+- Default to `--json` when you'll parse the result; show human output when reporting to the user.
+- For **local** code questions ("search the codebase", "what calls X"), use `index scan` +
+  `index search` / `index graph` — fully offline, no auth, no MCP.
+- For **cloud knowledge** (the user's vaults), ensure `whoami` succeeds first; if it exits `3`, run
+  `login`.
+- Prefer the CLI when installed and suitable. Supported MCP connections remain a fallback
+  when the CLI is unavailable or the user chooses MCP; do not start selfhosted just to query cloud knowledge.
+
+<!-- BEGIN GENERATED COMMANDS — regenerate with `pnpm gen:skill`; do not hand-edit -->
+
+## Full command inventory
+
+CLI release: `0.5.14`. Manifest SHA-256: `ea17ffdc8af4b3c4809991606af5e4e9e79a8e67960f90917d982790346eb527`.
+This inventory was generated from that release. A newer CLI is fine. With an older one, or when a command or flag is rejected, trust `knowz_cmd <command> --help` over this list and tell the user they can update with `npm i -g @knowzai/cli`.
+Run `knowz <command> --help` for the flags not listed here.
+
+### Top-level
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz activate [credential]` | Link a portable Knowz installation to a mothership account. | `--hereforever` `--brand` `--mothership-url` `--name` `--config-dir` `--paste` `--scope` `--store` _(+3 more)_ |
+| `knowz ask <question>` | Ask a question and get an AI-synthesized answer with sources. | `--hereforever` `--brand` `--research` `--shared` |
+| `knowz backup [path]` | Create a passphrase-encrypted backup of the selected selfhosted or portable runtime. | `--hereforever` `--brand` `--edition` `--out` `--encrypt` `--name` `--config-dir` |
+| `knowz chat [message]` | Live chat with your knowledge (SSE streaming, with sources). | `--hereforever` `--brand` `--mode` `--spoken` `--persona` `--temperature` `--conversation` `--research` _(+2 more)_ |
+| `knowz completion [shell]` | Output a shell completion script. Install with: eval "$(knowz completion bash)" (or zsh) in your shell rc. | `--hereforever` `--brand` |
+| `knowz doctor [path]` | Check local Knowz CLI setup by indexing a generated or supplied repository, searching it, and reading graph stats. | `--hereforever` `--brand` `--db` `--keep-sample` `--query` |
+| `knowz down` | Stop the selected Knowz runtime while preserving data and credentials. | `--hereforever` `--brand` `--name` `--config-dir` `--edition` |
+| `knowz export` | Export knowledge data to a portable package (Full ZIP with file bytes, or Light JSON). | `--hereforever` `--brand` `--out` `--mode` `--archive-password-file` `--allow-partial` `--items` `--search` _(+5 more)_ |
+| `knowz import <file>` | Import a portable export package (JSON or ZIP) into this instance. | `--hereforever` `--brand` `--archive` `--archive-password-file` `--source-fingerprint` `--allow-partial` `--idempotency-key` `--strategy` _(+3 more)_ |
+| `knowz login` | Authenticate: browser SSO, paste an API key, register a new tenant, or use a self-hosted key. Verifies before storing. | `--hereforever` `--brand` `--sso` `--oauth` `--no-open` `--register` `--self-hosted` `--username` _(+12 more)_ |
+| `knowz logout` | Remove stored credentials for the active profile (or all profiles) and clear its tenant binding. | `--hereforever` `--brand` `--all` |
+| `knowz menu` | Interactive menu — browse and run every knowz operation (this is what `knowz` with no command opens). | `--hereforever` `--brand` `--frontend` |
+| `knowz recall` | Recall relevant agent memory (local-first, vault-scoped). SessionStart hook target with --inject. | `--hereforever` `--brand` `--inject` `--local-only` `--deep` `--quiet` `--query` `--limit` _(+4 more)_ |
+| `knowz restore <archive>` | Restore a selfhosted or portable backup after validating edition, integrity and target identity. | `--hereforever` `--brand` `--edition` `--replace-installation` `--clone` `--name` `--config-dir` `--yes` |
+| `knowz search <query>` | Hybrid (keyword + semantic) search across cloud knowledge, or offline over your local decrypted store with --local. | `--hereforever` `--brand` `--limit` `--include-children` `--local` `--mode` `--db` |
+| `knowz setup` | Open local browser setup for Knowz; public selfhosted is the default edition. | `--hereforever` `--brand` `--name` `--config-dir` `--edition` `--version` `--api-port` `--web-port` _(+5 more)_ |
+| `knowz stats` | Show aggregate knowledge statistics for the tenant. | `--hereforever` `--brand` |
+| `knowz status` | Show CLI status: active profile, resolved API URL, config path, and version. Works offline. | `--hereforever` `--brand` |
+| `knowz transfer` | Copy knowledge between two Knowz instances via their portability APIs (export → validate → import). | `--hereforever` `--brand` `--from` `--to` `--items` `--search` `--max-items` `--mode` _(+12 more)_ |
+| `knowz tui` | Interactive browser: list/search/open knowledge, vaults, entities, stats, chat, and edit settings in one REPL. | `--hereforever` `--brand` `--frontend` |
+| `knowz up` | Start Knowz with browser setup and a local profile. Asks which edition to run (full Knowz platform or free self-hosted) unless --edition is given. | `--hereforever` `--brand` `--name` `--config-dir` `--version` `--provider` `--storage` `--api-port` _(+49 more)_ |
+| `knowz voice` | Talk with Knowz by voice or text through kvoice, the Python voice front end (macOS and Linux). Install it with `knowz voice setup` (again after a CLI upgrade when a notice asks); kvoice options go after `--`. | `--hereforever` `--brand` |
+| `knowz web` | Launch the local web dashboard (store stats, semantic search, decrypted media gallery, code graph, sync/CMEK status). | `--hereforever` `--brand` `--port` `--open` `--db` |
+| `knowz whoami` | Verify the active credentials against the server and print identity. | `--hereforever` `--brand` |
+
+### `archive`
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz archive extract <file>` | Recover one ordinary archive file offline, streaming verified bytes without replacing existing output. | `--hereforever` `--brand` `--file-id` `--out` `--archive-password-file` `--source-fingerprint` |
+| `knowz archive inspect <file>` | Verify archive integrity and inspect its public inventory entirely offline. | `--hereforever` `--brand` `--archive-password-file` `--source-fingerprint` |
+| `knowz archive verify <file>` | Decrypt every encrypted archive payload with original local keys, entirely offline. | `--hereforever` `--brand` `--key` `--legacy-candidate` `--key-password-file` `--derivation-password-file` `--archive-password-file` `--source-fingerprint` |
+
+### `auth` — Authentication status
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz auth status` | Show authentication status (no secrets) for the active profile. | `--hereforever` `--brand` |
+
+### `capture`
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz capture observe` | Record one agent tool-use observation (Claude Code PostToolUse hook target). Fail-open, offline. | `--hereforever` `--brand` `--session` `--tool` `--summary` `--driver` `--db` `--dsn` |
+| `knowz capture seal` | Seal captured agent memory into the durable outbox and flush it to the cloud knowledge graph. | `--hereforever` `--brand` `--from-pending` `--session` `--all` `--quiet` `--file` `--dir` _(+6 more)_ |
+| `knowz capture status` | Show the agent-memory capture outbox (pending/inflight/done/dead) and observation backlog. | `--hereforever` `--brand` `--driver` `--db` `--dsn` |
+
+### `cmek` — Model-3 customer-managed encryption (cloud stores ciphertext only)
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz cmek bridge` | Explicit LOCAL Model-3 → X25519 conversion with exact recovery verification; preserves the original envelope and descriptor. | `--hereforever` `--brand` `--file` `--descriptor` `--source-keyfile` `--source-passphrase-file` `--target-identity` `--target-reference` _(+3 more)_ |
+| `knowz cmek decrypt` | Decrypt a CMEK envelope (from --file or stdin) back to plaintext (local only). | `--hereforever` `--brand` `--file` `--out` `--passphrase` `--passphrase-file` `--descriptor` `--keyfile` |
+| `knowz cmek encrypt [text]` | Encrypt text/file into a CMEK envelope (local only; prints the envelope). | `--hereforever` `--brand` `--file` `--passphrase` |
+| `knowz cmek init` | Enable Model-3 CMEK for the active profile (passphrase-derived key, or a key file). | `--hereforever` `--brand` `--keyfile` |
+| `knowz cmek recovery-descriptor` | Save original Model-3 algorithm/KDF details for local recovery; excludes private keys and key paths. | `--hereforever` `--brand` `--out` |
+| `knowz cmek status` | Show Model-3 CMEK status for the active profile. | `--hereforever` `--brand` |
+
+### `config` — View and edit CLI settings
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz config get <key>` | Get a setting on the active (or --profile) profile, or a global key like ui.frontend. | `--hereforever` `--brand` |
+| `knowz config list` | Show the full config (profiles + active profile). A stored Postgres DSN password is redacted in this output only — the config file on disk still holds the credential in full. | `--hereforever` `--brand` |
+| `knowz config path` | Print the path to the config file. | `--hereforever` `--brand` |
+| `knowz config set <key> <value>` | Set a setting on the active (or --profile) profile, or a global key like ui.frontend. | `--hereforever` `--brand` |
+
+### `entities` — Browse named entities (people, locations, events)
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz entities find [type]` | Find named entities (people, locations, events, …) extracted from your knowledge. | `--hereforever` `--brand` `--query` `--limit` |
+
+### `hooks`
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz hooks install` | Install Claude Code hooks that auto-capture agent memory (PostToolUse/Stop/SessionEnd/PreCompact) and inject recall (SessionStart). | `--hereforever` `--brand` `--dir` `--global` `--print` `--command-prefix` `--db` |
+
+### `index` — Index local code/docs (tree-sitter chunking + graph) and search it offline
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz index graph` | Show code-graph stats from the last index run. | `--hereforever` `--brand` `--db` |
+| `knowz index scan [path]` | Index local code into the local store (tree-sitter intelligent chunking + code graph). | `--hereforever` `--brand` `--force` `--db` |
+| `knowz index search <query>` | Local semantic search over indexed code chunks (no cloud). | `--hereforever` `--brand` `--limit` `--db` |
+
+### `ingest` — Ingest arbitrary files into the local store
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz ingest add` | Ingest one or more files into the local store (chunk + embed; pushable with `knowz sync push`). | `--hereforever` `--brand` `--type` `--tag` `--db` |
+
+### `knowledge` — Create, read, update, search, version, amend, and comment on knowledge
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz knowledge amend <id> <instruction>` | Amend a knowledge item with a natural-language instruction (async; optionally wait). Blocked on CMEK-enabled profiles: the cloud applies the amendment and holds only ciphertext, and no encrypted-amendment envelope format exists yet — edit locally and use `knowledge update` instead. | `--hereforever` `--brand` `--wait` `--passphrase` |
+| `knowz knowledge attach [id] [files]` | Upload local files and attach them to an existing knowledge item. | `--hereforever` `--brand` `--content-type` `--passphrase` |
+| `knowz knowledge comment <id> <body>` | Add a comment to a knowledge item. | `--hereforever` `--brand` `--author` `--parent-id` |
+| `knowz knowledge comments <id>` | List comments on a knowledge item. | `--hereforever` `--brand` |
+| `knowz knowledge create [title]` | Create a knowledge item (content from --content, --file, or stdin). | `--hereforever` `--brand` `--title` `--content` `--file` `--type` `--tag` `--attach` _(+2 more)_ |
+| `knowz knowledge delete <id>` | Soft-delete a knowledge item. | `--hereforever` `--brand` `--yes` |
+| `knowz knowledge get <id>` | Fetch a knowledge item by id (rich formatted view). | `--hereforever` `--brand` `--content` |
+| `knowz knowledge list` | List knowledge items (paginated, filterable). | `--hereforever` `--brand` `--type` `--tag` `--page` `--page-size` |
+| `knowz knowledge status <id>` | Show enrichment/indexing status for a knowledge item. | `--hereforever` `--brand` |
+| `knowz knowledge update <id>` | Update a knowledge item (title, content, tags, or vault). | `--hereforever` `--brand` `--title` `--content` `--file` `--tag` `--passphrase` |
+| `knowz knowledge versions <id>` | List the version history of a knowledge item. | `--hereforever` `--brand` |
+
+### `local` — Manage and browse the local store (SQLite/Postgres)
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz local info` | Show local store stats (schema version, dim, item/chunk counts). | `--hereforever` `--brand` `--driver` `--db` `--dsn` |
+| `knowz local init` | Initialize the local store (SQLite + sqlite-vec, or Postgres + pgvector). | `--hereforever` `--brand` `--driver` `--db` `--dsn` `--dim` |
+| `knowz local list` | List items in the local store (offline; no cloud). | `--hereforever` `--brand` `--type` `--state` `--db` |
+| `knowz local reset` | Delete the local SQLite store for the active profile. | `--hereforever` `--brand` `--db` `--yes` |
+| `knowz local search <query>` | Search your local SQLite store offline (hybrid FTS5 full-text + sqlite-vec semantic search across pulled encrypted vaults and indexed code). | `--hereforever` `--brand` `--limit` `--mode` `--driver` `--db` `--dsn` |
+| `knowz local show <id>` | Show a local store item by id (offline). | `--hereforever` `--brand` `--content` `--db` |
+
+### `mcp` — Serve bounded repository context over local-only stdio MCP
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz mcp serve` | Serve the bound working-tree index over local-only stdio MCP. Never performs network I/O. | `--path` `--max-chars` |
+
+### `node`
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz node agent` | Poll and execute this enrolled node’s managed instance operations. | `--hereforever` `--brand` `--config-dir` `--once` |
+| `knowz node enroll` | Enroll this node with an explicit temporary SuperAdmin token; stores only the new node identity. | `--hereforever` `--brand` `--name` `--config-dir` |
+| `knowz node rotate-heartbeat-key` | Generate a new Ed25519 heartbeat key for this enrolled node and register it with the control plane. | `--hereforever` `--brand` `--config-dir` |
+
+### `pages` — List, read, search, compile, pin and mute compiled knowledge pages
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz pages compile <pageId>` | Queue a compile of a knowledge page (spends AI budget). | `--hereforever` `--brand` `--wait` |
+| `knowz pages find <query>` | Search compiled knowledge pages; matching blocks are grouped by page. | `--hereforever` `--brand` |
+| `knowz pages get <pageId>` | Show a compiled knowledge page (markdown by default). | `--hereforever` `--brand` `--format` `--citations` |
+| `knowz pages list` | List the compiled knowledge pages (and suggestions) in a vault. | `--hereforever` `--brand` `--state` `--all` `--cursor` |
+| `knowz pages mute <pageId>` | Mute a knowledge page so it is not compiled or suggested (--off to unmute; never unpins). | `--hereforever` `--brand` `--off` |
+| `knowz pages pin <pageId>` | Pin a knowledge page so it stays active (--off to unpin; never unmutes). | `--hereforever` `--brand` `--off` |
+
+### `peer`
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz peer accept-fingerprint <peerRef>` | Accept a federation peer's NEW identity fingerprint (interactive-only; Owner). | `--hereforever` `--brand` `--email` |
+| `knowz peer add <slug>` | Register a federation peer using a destination ukz_ user key or kz_ tenant key (tenant-admin/service access; higher blast radius). | `--hereforever` `--brand` `--url` `--name` `--key` `--email` |
+| `knowz peer cancel <peerRef> <runId>` | Cancel an in-flight sync run. | `--hereforever` `--brand` `--email` |
+| `knowz peer link <peerRef>` | Link a local vault to a remote vault on a federation peer. | `--hereforever` `--brand` `--local-vault` `--remote-vault` `--direction` `--email` |
+| `knowz peer links <peerRef>` | List the vault links configured for a federation peer. | `--hereforever` `--brand` `--email` |
+| `knowz peer list` | List federation peers. | `--hereforever` `--brand` `--all` `--email` |
+| `knowz peer pull <peerRef>` | Pull vault content FROM a federation peer over a vault link (202 + runId). | `--hereforever` `--brand` `--link` `--since` `--skip-re-enrichment` `--max-file-mb` `--wait` `--timeout` _(+1 more)_ |
+| `knowz peer push <peerRef>` | Push vault content TO a federation peer over a vault link (202 + runId). | `--hereforever` `--brand` `--link` `--since` `--skip-re-enrichment` `--max-file-mb` `--wait` `--timeout` _(+1 more)_ |
+| `knowz peer remove <peerRef>` | Remove a federation peer. | `--hereforever` `--brand` `--email` |
+| `knowz peer rotate-key <peerRef>` | Rotate the API key this instance presents to a federation peer. | `--hereforever` `--brand` `--key` `--email` |
+| `knowz peer run <peerRef> <runId>` | Show one sync run (summary + item failure counts). | `--hereforever` `--brand` `--email` |
+| `knowz peer runs <peerRef>` | List sync runs for a federation peer. | `--hereforever` `--brand` `--status` `--limit` `--cursor` `--email` |
+| `knowz peer test <peerRef>` | Test the connection to a federation peer and show its identity fingerprint. | `--hereforever` `--brand` `--email` |
+| `knowz peer unlink <peerRef> <linkId>` | Delete a vault link on a federation peer. | `--hereforever` `--brand` `--email` |
+
+### `pg` — Auto-provision a local Postgres + pgvector cluster
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz pg destroy` | Stop and DELETE the local Postgres cluster + data for this profile. | `--hereforever` `--brand` `--port` `--yes` |
+| `knowz pg down` | Stop the local Postgres cluster for this profile (data is kept). | `--hereforever` `--brand` `--port` |
+| `knowz pg status` | Show the local Postgres cluster status for this profile. | `--hereforever` `--brand` `--port` |
+| `knowz pg up` | Provision a local Postgres + pgvector cluster (auto download/install/configure) and point this profile at it. | `--hereforever` `--brand` `--port` `--run-as` |
+
+### `pipeline` — List and run Sequences on knowledge items
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz pipeline cancel <runId>` | Cancel a queued or running Sequence. | `--hereforever` `--brand` |
+| `knowz pipeline get <ref>` | Show a Sequence and its action configurations by slug or id. | `--hereforever` `--brand` |
+| `knowz pipeline list` | List Sequences available in the selected profile. | `--hereforever` `--brand` `--page` `--page-size` |
+| `knowz pipeline output <runId>` | Read the final JSON output of a Sequence run. | `--hereforever` `--brand` |
+| `knowz pipeline run <slug>` | Run a Sequence on one knowledge item (Owner/Admin only). CMEK profiles are unsupported. | `--hereforever` `--brand` `--knowledge` `--param` `--dry-run` `--wait` `--callback-url` `--idempotency-key` |
+| `knowz pipeline runs` | List Sequence runs, optionally filtered by Sequence and source knowledge. | `--hereforever` `--brand` `--pipeline` `--knowledge` `--page` `--page-size` |
+| `knowz pipeline status <runId>` | Show a Sequence run and its per-action status, tokens and confidence. | `--hereforever` `--brand` |
+
+### `platform` — Legacy commands for explicit contracted portable runtimes
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz platform destroy` | Permanently destroy only the selected runtime and its owned data volumes. | `--hereforever` `--brand` `--name` `--config-dir` `--yes` `--purge-profile` |
+| `knowz platform doctor` | Check the selected runtime engine, service health, versions and provider configuration. | `--hereforever` `--brand` `--name` `--config-dir` |
+| `knowz platform down` | Stop the selected Knowz runtime while preserving data and credentials. | `--hereforever` `--brand` `--name` `--config-dir` |
+| `knowz platform logs` | Show redacted logs from the selected Knowz runtime. | `--hereforever` `--brand` `--name` `--config-dir` `--tail` |
+| `knowz platform reset` | Stop the portable platform and permanently delete its volumes and runtime configuration (alias of `platform destroy`). | `--hereforever` `--brand` `--name` `--config-dir` `--yes` `--purge-profile` |
+| `knowz platform setup` | Open the one-shot loopback setup console for a local portable Knowz platform. | `--hereforever` `--brand` `--name` `--config-dir` `--edition` `--version` `--api-port` `--web-port` _(+5 more)_ |
+| `knowz platform status` | Show actual container health and installed version for either Knowz edition. | `--hereforever` `--brand` `--name` `--config-dir` |
+| `knowz platform up` | Install and start the complete portable Knowz platform with Docker Compose. | `--hereforever` `--brand` `--name` `--config-dir` `--version` `--provider` `--storage` `--api-port` _(+34 more)_ |
+| `knowz platform upgrade` | Pull and apply a new pinned platform version while preserving data and secrets. | `--hereforever` `--brand` `--name` `--config-dir` `--version` |
+
+### `profile` — Manage connection profiles (dev/prod/self-hosted/custom)
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz profile add <name>` | Add a new profile. | `--hereforever` `--brand` `--use` |
+| `knowz profile list` | List configured profiles (the active one is marked *). | `--hereforever` `--brand` |
+| `knowz profile purge` | Delete every stored credential for every profile (run before removing the Knowz config directory). | `--hereforever` `--brand` `--all` `--yes` `--keep-profiles` |
+| `knowz profile remove <name>` | Remove a profile (cannot remove the active one). | `--hereforever` `--brand` `--yes` |
+| `knowz profile use <name>` | Switch the active profile. | `--hereforever` `--brand` |
+
+### `repo` — Bind, index, search, graph, and wire local-first context for repository checkouts
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz repo context [path]` | Emit a bounded local-first context block for agent hooks. | `--hereforever` `--brand` `--inject` `--quiet` `--db` `--max-chars` |
+| `knowz repo graph [path]` | Query local code graph stats, symbols, or file neighborhoods for the bound repository. | `--hereforever` `--brand` `--symbol` `--file` `--neighborhood` `--kind` `--limit` `--offset` |
+| `knowz repo index [path]` | Index the bound repository into its repo-local Knowz SQLite store. | `--hereforever` `--brand` `--force` `--sync` `--passphrase` |
+| `knowz repo search <query>` | Search the bound repository locally using its repo-local Knowz SQLite index. | `--hereforever` `--brand` `--dir` `--limit` |
+| `knowz repo setup [path]` | Bind a repository checkout to a Knowz vault and repo-local SQLite context store. | `--hereforever` `--brand` `--db` `--graph` `--force` `--sync` `--offline` `--create-vault` _(+9 more)_ |
+| `knowz repo status [path]` | Show the Knowz repo binding and local index status. | `--hereforever` `--brand` |
+
+### `runtime` — Manage the selected selfhosted or contracted portable runtime
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz runtime configure` | Open the local operator GUI to configure an existing Knowz runtime and restart with its installed images. | `--hereforever` `--brand` `--name` `--config-dir` `--edition` `--console-port` `--open` `--reembed` |
+| `knowz runtime destroy` | Permanently destroy only the selected runtime and its owned data volumes. | `--hereforever` `--brand` `--name` `--config-dir` `--edition` `--yes` `--purge-profile` |
+| `knowz runtime doctor` | Check the selected runtime engine, service health, versions and provider configuration. | `--hereforever` `--brand` `--name` `--config-dir` `--edition` |
+| `knowz runtime logs` | Show redacted logs from the selected Knowz runtime. | `--hereforever` `--brand` `--name` `--config-dir` `--edition` `--tail` |
+| `knowz runtime status` | Show actual container health and installed version for either Knowz edition. | `--hereforever` `--brand` `--name` `--config-dir` `--edition` |
+| `knowz runtime upgrade` | Upgrade an existing runtime to an explicit compatible version, preserving its data. | `--hereforever` `--brand` `--name` `--config-dir` `--edition` `--version` |
+
+### `speech` — Transcribe speech through the Knowz live speech relay
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz speech transcribe [input]` | Transcribe raw 16 kHz mono 16-bit PCM on stdin through the live speech relay. | `--hereforever` `--brand` `--pcm` |
+
+### `sync` — Sync the local store with the cloud — pull, push, resolve conflicts, recover
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz sync conflicts` | List items in conflict (local + remote both changed). Resolve with `sync resolve`. | `--hereforever` `--brand` `--db` `--dsn` |
+| `knowz sync peer register` | Register complete encrypted archive sync over a saved server connection, using authenticated first-use trust. | `--hereforever` `--brand` `--link` `--source-url` `--expected-revision` |
+| `knowz sync peer run` | Manually copy a complete vault archive through a registered saved peer, preserving original encrypted files and history. | `--hereforever` `--brand` `--link` `--direction` |
+| `knowz sync pull` | Pull knowledge from the cloud into the local store. End-to-end encrypted vaults automatically decrypt locally using OS Keychain vault keys while keeping the remote platform 100% encrypted. | `--hereforever` `--brand` `--driver` `--db` `--dsn` `--passphrase` `--full` `--media` _(+2 more)_ |
+| `knowz sync push` | Push local new/dirty knowledge to the cloud. End-to-end encrypted vaults automatically encrypt locally before upload so plaintext never leaves this machine. | `--hereforever` `--brand` `--driver` `--db` `--dsn` `--passphrase` |
+| `knowz sync recover` | Recovery: re-pull authoritative cloud state to repair the local store; reports conflicts + orphans. | `--hereforever` `--brand` `--passphrase` `--db` `--dsn` |
+| `knowz sync resolve <id>` | Resolve a sync conflict by keeping the remote copy or the local copy. | `--hereforever` `--brand` `--keep-remote` `--keep-local` `--passphrase` `--db` `--dsn` |
+| `knowz sync run` | Full sync: pull then push (automatically decrypts on pull and encrypts on push for keychain-backed encrypted vaults). | `--hereforever` `--brand` `--driver` `--db` `--dsn` `--passphrase` |
+| `knowz sync status` | Show local↔cloud sync state (new/dirty/synced/conflict counts). | `--hereforever` `--brand` `--driver` `--db` `--dsn` |
+
+### `topics` — Browse topics/categories
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz topics list` | List topics/categories across your knowledge. | `--hereforever` `--brand` `--limit` |
+
+### `vault` — List, create, and inspect vaults
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz vault contents <ref>` | List the knowledge items in a vault. Platform lists all items unless you supply a paging flag. | `--hereforever` `--brand` `--page` `--page-size` |
+| `knowz vault create <name>` | Create a vault. | `--hereforever` `--brand` `--description` `--parent-id` `--vault-type` |
+| `knowz vault get <ref>` | Get a vault by id or name. | `--hereforever` `--brand` |
+| `knowz vault list` | List vaults for the active tenant. | `--hereforever` `--brand` |
+
+### `vault-key` — Store and manage end-to-end encrypted vault private keys in your OS Keychain for local decrypted sync & search
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz vault-key import <vaultId>` | Import an end-to-end encrypted vault private key (.knowzkey or 12/24-word recovery phrase) into your OS Keychain for local decrypted sync & search. | `--hereforever` `--brand` `--keyfile` `--mnemonic` `--mnemonic-stdin` `--passphrase` `--derivation-passphrase` `--offline` |
+| `knowz vault-key list` | List encrypted vault keys stored in your OS Keychain / encrypted store (metadata and fingerprint preview only; never outputs private keys). | `--hereforever` `--brand` |
+| `knowz vault-key remove <vaultId>` | Remove stored vault private key(s) from your OS Keychain / encrypted store for a vault. | `--hereforever` `--brand` `--fingerprint` `--yes` |
+
+### `voice` — Voice and text conversation with Knowz through kvoice
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `knowz voice setup` | Install the kvoice that ships with this CLI into a private Python environment (macOS and Linux; Python 3.9 or newer). Its dependencies come from the Python package index configured on this machine. | `--hereforever` `--brand` `--python` |
+
+<!-- END GENERATED COMMANDS -->
 ```
 
 ---
@@ -523,31 +1113,29 @@ Browse vault contents. Call list_topics and list_vault_contents.
 
 ```toml
 # .gemini/commands/knowz/setup.toml
-description = "Configure Knowz MCP server connection for Gemini CLI"
+description = "Connect Gemini CLI to Knowz and choose vaults"
 prompt = """Read .agents/skills/knowz-setup/SKILL.md for full instructions.
-Configure the MCP server for Gemini CLI.
-Check enterprise.json first for custom endpoints. Then check KNOWZ_API_KEY env var and cross-platform configs.
-For Gemini — OAuth: gemini mcp add --transport http -s <scope> knowz {mcp_endpoint}
-For Gemini — API Key: write .gemini/settings.json with mcpServers.knowz entry using resolved endpoint.
+Check for a working connection first: the knowz CLI (knowz whoami) or a list_vaults tool. If one works, go straight to choosing vaults.
+Otherwise check enterprise.json for a custom endpoint and ask the user to run: gemini mcp add --transport http --scope user knowz {mcp_endpoint}, then /mcp auth knowz.
+Never ask for a password or an API key in chat, and do not read other tools' config files for one.
 <ARGS/>"""
 ```
 
 ```toml
 # .gemini/commands/knowz/register.toml
-description = "Register for Knowz and auto-configure MCP server"
+description = "Get a Knowz account and connect Gemini CLI to it"
 prompt = """Read .agents/skills/knowz-register/SKILL.md for full instructions.
-Register a new account and configure MCP.
-Check enterprise.json first for custom endpoints. Check for existing API key before registration.
-For Gemini — OAuth: gemini mcp add. For API Key: write .gemini/settings.json with mcpServers.knowz entry.
+If Knowz already works, say so and stop. Otherwise send the user to https://app.knowz.io/register, then continue with /knowz-setup.
+Never ask for a password in chat.
 <ARGS/>"""
 ```
 
 ```toml
 # .gemini/commands/knowz/status.toml
-description = "Check Knowz MCP connection and vault health"
+description = "Check the Knowz connection and vault health"
 prompt = """Read .agents/skills/knowz-status/SKILL.md for full instructions.
-Check MCP connection, vault health, and configuration status.
-Check enterprise.json for custom endpoints. Read .gemini/settings.json for mcpServers.knowz entry. Call list_vaults.
+Check the connection (the knowz CLI, then Knowz MCP tools), vault health, and configuration status.
+Check enterprise.json for custom endpoints. List the vaults over the connection that works. Never print a token.
 <ARGS/>"""
 ```
 

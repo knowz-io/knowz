@@ -1,8 +1,14 @@
 {
   "name": "knowz",
-  "description": "Frictionless knowledge management across Knowz vaults — search, save, and query knowledge through the knowz CLI when it is installed, or the Knowz MCP server otherwise",
-  "version": "0.12.0",
-  "keywords": ["knowledge", "knowz", "mcp", "cli", "vaults"],
+  "description": "Frictionless knowledge management across Knowz vaults \u2014 search, save, and query knowledge through the knowz CLI when it is installed, or the Knowz MCP server otherwise",
+  "version": "0.14.0",
+  "keywords": [
+    "knowledge",
+    "knowz",
+    "mcp",
+    "cli",
+    "vaults"
+  ],
   "author": {
     "name": "Alex Headscarf",
     "email": "alexheadscarf@gmail.com",

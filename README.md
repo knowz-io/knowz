@@ -42,25 +42,33 @@ It's like having a team member with perfect memory sitting alongside you.
 
 ## Works With Any AI
 
-The Knowz MCP server (`https://mcp.knowz.io/mcp`) speaks Streamable HTTP MCP revisions `2024-11-05` through `2026-07-28` and advertises server-served playbooks (`knowz-vault-research`, `knowz-vault-capture`, `knowz-vault-amend`) via the MCP Skills extension (`io.modelcontextprotocol/skills`, SEP-2640). That means any MCP-compatible host — Claude, ChatGPT, Codex, Gemini, Copilot, Cursor, Grok, or DeepSeek Harness — gets Knowz tool guidance directly from the MCP connection.
-
-This `@knowzai/mcp` package adds the host-native layer that cannot live inside an MCP connection: cross-platform skill installation (`npx @knowzai/mcp install`), CLI-first routing (`knowz-cli`), `/knowz register`, `/knowz setup`, `/knowz status`, `knowz-vaults.md` routing, `knowz-pending.md` / `/knowz flush`, `knowz-auto`, and Claude Code subagents.
+The Knowz MCP server works with any AI model and any MCP-compatible agent. This plugin is a convenience layer for Claude Code, but the knowledge base is accessible from Claude, ChatGPT, Gemini, Copilot, or any tool that supports MCP.
 
 ---
 
 ## Quick Start
 
+New to Knowz? Create an account at https://app.knowz.io/register first. Then, in Claude Code:
+
 ```bash
-# New users
-/knowz register            # create account + configure MCP + set up vault
-# restart Claude Code
-/knowz status              # verify connection
+/plugin marketplace add knowz-io/knowz-skills
+/plugin install knowz@knowz-skills
+/knowz setup               # connect, choose vaults, and run a test search
+```
 
-# Existing users
-/knowz setup --oauth       # configure with OAuth (recommended)
-/knowz setup <api-key>     # or configure with an API key
+`/knowz setup` looks for a connection you already have and uses it. If there is none, it offers the ones that apply:
 
-# Daily usage
+| Connection | How you sign in |
+|------------|-----------------|
+| MCP server | Browser sign-in with `claude mcp login knowz` |
+| claude.ai connector | In your claude.ai settings |
+| Knowz CLI (`npm i -g @knowzai/cli`) | `knowz login` |
+
+All three work the same way afterwards. Setup never asks for a password or an API key in chat. It then suggests vaults for the project and writes `knowz-vaults.md` after you confirm. The file holds no credentials, so you can commit it for your team.
+
+Then try it:
+
+```bash
 /knowz ask "What's our convention for error handling?"
 /knowz save "We chose Redis over Memcached for pub/sub support"
 /knowz amend "Add a caveat to the auth pattern: SameSite=None requires Secure in production"
@@ -77,20 +85,30 @@ This `@knowzai/mcp` package adds the host-native layer that cannot live inside a
 | `/knowz amend "change"` | Targeted edit of an existing vault item — just describe the change |
 | `/knowz search "query"` | Semantic search across vaults |
 | `/knowz browse [vault]` | Browse vault contents and topics |
-| `/knowz setup` | Configure MCP connection and vault routing |
-| `/knowz status` | Check connection and vault health |
-| `/knowz register` | Create account and set up everything |
-| `/knowz flush` | Process pending captures queued while MCP was unavailable |
+| `/knowz setup` | Connect Knowz and choose this project's vaults |
+| `/knowz status` | Check the connection and routing, and get the next step |
+| `/knowz flush` | Send captures that were queued while Knowz was unreachable |
+| `/knowz help` | Show this list |
 
 ---
+
+## Installation & MCP Server
+
+The Knowz plugin for Claude Code is installed from the plugin marketplace (`knowz@knowz-skills`). The `@knowzai/mcp` npm package publishes these plugin and skill assets.
+
+The remote Knowz MCP server runs over Streamable HTTP at `https://mcp.knowz.io/mcp` and speaks MCP revisions `2024-11-05` through `2026-07-28` ("MCP 2.0", stateless). For offline / local-first use, the Knowz CLI (`@knowzai/cli`) also provides a local stdio MCP server via `knowz mcp serve`.
+
+### Skills over MCP (`io.modelcontextprotocol/skills`)
+
+Host-agnostic tool playbooks (`knowz-vault-research`, `knowz-vault-capture`, `knowz-vault-amend`) also live in [../mcp-skills/](../mcp-skills/) for MCP servers advertising the SEP-2640 Skills extension (`io.modelcontextprotocol/skills`). Clients that support Skills over MCP receive core tool guidance automatically on connect, while this local plugin continues to own local/host-native workflows: `/knowz setup`, `knowz-vaults.md`, CLI-first & offline `knowz-cli` / `knowz-pending.md` / `/knowz flush`, `knowz-auto`, and KnowzCode subagents (`knowz:reader`, `knowz:writer`, `knowz:knowledge-worker`).
 
 ## Skills
 
 | Skill | Invocation | User-Invocable | Description |
 |-------|-----------|----------------|-------------|
-| `knowz` | `/knowz <action>` | Yes | Search, save, query, amend, and manage durable knowledge in Knowz vaults. Handles ask, save, amend, search, browse, setup, status, register, and flush. |
+| `knowz` | `/knowz <action>` | Yes | Search, save, query, amend, and manage durable knowledge in Knowz vaults. Handles setup, ask, save, amend, search, browse, status, flush, and help. |
 | `knowz-auto` | Automatic | No | Auto-detects vault-relevant conversations — silently searches vaults on knowledge questions, and offers to save or amend insights without an explicit command. |
-| `knowz-cli` | `/knowz-cli` | Yes | Drives the `knowz` CLI (`npm i -g @knowzai/cli`) instead of the MCP server — knowledge, vaults, search, chat, local code indexing, agent memory, sync, backup, and the portable platform. Generated from the CLI's own command manifest. |
+| `knowz-cli` | Automatic | No | Drives the `knowz` CLI (`npm i -g @knowzai/cli`) instead of the MCP server — knowledge, vaults, search, chat, local code indexing, agent memory, sync, backup, and the portable platform. Generated from the CLI's own command manifest. |
 
 ---
 
@@ -106,9 +124,9 @@ Works fully standalone too. No KnowzCode required.
 
 The Knowz plugin is a local Claude Code plugin. It connects to the Knowz MCP server only after the user configures Knowz and invokes or enables vault workflows. It never writes to a vault without confirmation.
 
-- Privacy policy: https://knowz.io/privacy
+- Privacy policy: [../PRIVACY.md](../PRIVACY.md) and https://knowz.io/privacy
 - Support contact: support@knowz.io
-- Security reports: https://github.com/knowz-io/knowz-skills/blob/main/SECURITY.md
+- Security reports: [../SECURITY.md](../SECURITY.md)
 - API keys: https://app.knowz.io/settings/api-keys
 - Status: https://status.knowz.io
 

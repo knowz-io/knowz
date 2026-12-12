@@ -867,12 +867,11 @@ function writeOwnedGeminiMcpEntry(settingsPath, entry) {
 }
 
 // Gemini: .gemini/settings.json with mcpServers.knowz
-function writeGeminiMcpConfig(settingsPath, apiKey, projectPath, endpoint) {
+function writeGeminiMcpConfig(settingsPath, apiKey, endpoint) {
   return writeOwnedGeminiMcpEntry(settingsPath, {
     httpUrl: endpoint || MCP_ENDPOINT,
     headers: {
       'Authorization': `Bearer ${apiKey}`,
-      'X-Project-Path': projectPath,
     },
   });
 }
@@ -987,7 +986,10 @@ function parseCodexMcpConfig(configPath) {
     return {
       url: block.match(/^\s*url\s*=\s*"([^"]+)"/m)?.[1] || null,
       bearerTokenEnvVar: block.match(/^\s*bearer_token_env_var\s*=\s*"([^"]+)"/m)?.[1] || null,
-      projectPath: block.match(/^\s*http_headers\s*=\s*\{[^}]*X-Project-Path\s*=\s*"([^"]+)"[^}]*\}/m)?.[1] || null,
+      // Which project installed this shared entry, so that uninstall removes only its own.
+      // Before 0.14.0 this was sent to the server as an X-Project-Path header.
+      projectPath: block.match(/^# knowz-mcp project: "([^"]+)"/m)?.[1]
+        || block.match(/^\s*http_headers\s*=\s*\{[^}]*X-Project-Path\s*=\s*"([^"]+)"[^}]*\}/m)?.[1] || null,
       rawBlock: block,
     };
   } catch {
@@ -1002,12 +1004,27 @@ function writeCodexMcpConfig(configPath, projectPath, endpoint, tokenEnvVar = CO
   const existing = existsSync(configPath) ? readFileSync(configPath, 'utf8') : '';
   const block = [
     '[mcp_servers.knowz]',
+    `# knowz-mcp project: "${escapeTomlString(projectPath)}"`,
     `url = "${escapeTomlString(endpoint)}"`,
     `bearer_token_env_var = "${escapeTomlString(tokenEnvVar)}"`,
-    `http_headers = { X-Project-Path = "${escapeTomlString(projectPath)}" }`,
     '',
   ].join('\n');
   writeFileSync(configPath, upsertTomlTable(existing, 'mcp_servers.knowz', block));
+}
+
+// Entries written before 0.14.0 send the local project path to the server. Keep it as
+// the ownership comment, and leave a header line that carries anything else alone.
+function retireCodexProjectHeader(configPath) {
+  const parsed = parseCodexMcpConfig(configPath);
+  if (!parsed) return false;
+  const next = parsed.rawBlock.replace(
+    /^[ \t]*http_headers[ \t]*=[ \t]*\{[ \t]*X-Project-Path[ \t]*=[ \t]*("[^"\r\n]+")[ \t]*\}/m,
+    (_, path) => `# knowz-mcp project: ${path}`
+  );
+  if (next === parsed.rawBlock) return false;
+  const existing = readFileSync(configPath, 'utf8');
+  writeFileSync(configPath, existing.replace(parsed.rawBlock, () => next));
+  return true;
 }
 
 function removeCodexMcpConfig(configPath, expectedProjectPath) {
@@ -1271,7 +1288,7 @@ async function configureMcp(dir, selectedPlatforms, opts) {
   // Claude MCP is configured via /knowz setup inside Claude Code — not by this CLI
   if (!needsCodex && !needsGemini) {
     if (selectedPlatforms.includes('claude')) {
-      log.info('Claude Code MCP: configure inside Claude Code via /knowz setup or /knowz register');
+      log.info('Claude Code MCP: configure inside Claude Code via /knowz setup');
     }
     return;
   }
@@ -1308,7 +1325,7 @@ async function configureMcp(dir, selectedPlatforms, opts) {
       log.info(`Persist ${CODEX_BEARER_TOKEN_ENV_VAR} in your shell before starting Codex.`);
     }
     if (needsGemini && !geminiConfigured) {
-      writeGeminiMcpConfig(geminiSettingsPath, opts.mcpKey, dir, endpoint);
+      writeGeminiMcpConfig(geminiSettingsPath, opts.mcpKey, endpoint);
       log.ok(`Gemini MCP configured with API key in .gemini/settings.json (${endpoint})`);
     }
     return;
@@ -1338,7 +1355,7 @@ async function configureMcp(dir, selectedPlatforms, opts) {
         log.info(`Ensure ${CODEX_BEARER_TOKEN_ENV_VAR} is set before starting Codex.`);
       }
       if (needsGemini && !geminiConfigured) {
-        writeGeminiMcpConfig(geminiSettingsPath, discovered.key, dir, endpoint);
+        writeGeminiMcpConfig(geminiSettingsPath, discovered.key, endpoint);
         log.ok(`Gemini MCP configured with API key in .gemini/settings.json (${endpoint})`);
       }
       return;
@@ -1376,7 +1393,7 @@ async function configureMcp(dir, selectedPlatforms, opts) {
         log.info(`Persist ${CODEX_BEARER_TOKEN_ENV_VAR} in your shell before starting Codex.`);
       }
       if (needsGemini && !geminiConfigured) {
-        writeGeminiMcpConfig(geminiSettingsPath, key, dir, endpoint);
+        writeGeminiMcpConfig(geminiSettingsPath, key, endpoint);
         log.ok(`Gemini MCP configured with API key in .gemini/settings.json (${endpoint})`);
       }
     } else if (choice === '2' && needsGemini) {
@@ -1396,7 +1413,7 @@ async function configureMcp(dir, selectedPlatforms, opts) {
 
   // Claude reminder
   if (selectedPlatforms.includes('claude')) {
-    log.info('Claude Code MCP: configure inside Claude Code via /knowz setup or /knowz register');
+    log.info('Claude Code MCP: configure inside Claude Code via /knowz setup');
   }
 }
 
@@ -1525,7 +1542,7 @@ async function cmdInstall(opts) {
   console.log('');
   console.log(`  ${c.bold}Next steps:${c.reset}`);
   if (selectedPlatforms.includes('claude')) {
-    console.log('    Claude Code: /knowz register  or  /knowz setup <api-key>');
+    console.log('    Claude Code: /knowz setup');
   }
   if (selectedPlatforms.includes('codex')) {
     console.log(`    Codex:       codex mcp add knowz --url ${opts.mcpEndpoint || MCP_ENDPOINT} --bearer-token-env-var ${CODEX_BEARER_TOKEN_ENV_VAR}`);
@@ -1720,6 +1737,9 @@ async function cmdUpgrade(opts) {
   const codexConfigPath = getCodexConfigPath();
   if (hasCodexMcpConfig(codexConfigPath)) {
     log.info(`Preserved: Codex MCP config (${codexConfigPath})`);
+    if (retireCodexProjectHeader(codexConfigPath)) {
+      log.ok('Codex MCP config no longer sends the local project path');
+    }
     if (opts.mcpEndpoint) {
       const codexConfig = parseCodexMcpConfig(codexConfigPath);
       if (codexConfig?.url && codexConfig.url !== opts.mcpEndpoint) {
@@ -1772,7 +1792,7 @@ ${c.bold}Examples:${c.reset}
   npx @knowzai/mcp uninstall --force                    Remove without prompting
 
 ${c.bold}After installation:${c.reset}
-  Claude Code:  /knowz register  or  /knowz setup <api-key>
+  Claude Code:  /knowz setup
   Codex:        codex mcp add knowz --url ${MCP_ENDPOINT} --bearer-token-env-var ${CODEX_BEARER_TOKEN_ENV_VAR}
                 set ${CODEX_BEARER_TOKEN_ENV_VAR} and restart Codex
   Gemini:       /knowz-setup     or  /mcp auth knowz
