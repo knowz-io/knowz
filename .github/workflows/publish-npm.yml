@@ -112,13 +112,18 @@ jobs:
         run: |
           set -euo pipefail
           SPEC="${{ steps.verify.outputs.name }}@${{ steps.verify.outputs.version }}"
-          for i in $(seq 1 12); do
-            if GOT="$(npm view "${SPEC}" version 2>/dev/null)" && [ "${GOT}" = "${{ steps.verify.outputs.version }}" ]; then
+          # npm may accept a publish before all registry edges serve the version.
+          # Poll only the read path. Keep publication outside this retry loop.
+          for i in $(seq 1 31); do
+            if GOT="$(npm view "${SPEC}" version --prefer-online --fetch-retries=0 --fetch-timeout=5000 2>/dev/null)" && [ "${GOT}" = "${{ steps.verify.outputs.version }}" ]; then
               echo "Verified live on npm: ${SPEC}"
               npm view "${{ steps.verify.outputs.name }}" version dist-tags
               exit 0
             fi
-            sleep 5
+            if [ "$i" -lt 31 ]; then
+              echo "Waiting for ${SPEC} to propagate (attempt ${i}/31)"
+              sleep 10
+            fi
           done
           echo "Timed out waiting for ${SPEC} on npm" >&2
           exit 1
