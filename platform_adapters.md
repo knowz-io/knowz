@@ -315,6 +315,15 @@ Run a smoke test in this order; surface any failure to the user:
 3. Confirm the resolved brand by reading `enterprise.json#/brand` (default `Knowz`).
 
 Report the connection, brand, and vault count back to the user.
+
+### Optional project memory
+
+After testing the connection, offer **Skip**, **Project guidance**, or **Guidance with verification reminders**. Honor an existing choice. Skip leaves the project unchanged. MCP-only users can keep their connection. This optional feature needs Knowz CLI 0.5.17 or later. Check `knowz repo agents --help` before using it.
+
+- In a trusted project root, offer the interactive `knowz repo agents` wizard. For unattended setup, check `knowz repo status --json` and `knowz vault list --json` on the selected profile. Confirm the exact destination ID matches the chosen project vault. Stop on mismatches. Never substitute another tenant.
+- Select the user's clients from `claude,codex,gemini,antigravity,grok,cursor`. Grok Build terminal uses explicit verification. Cursor / Grok Build Agents Window supports follow-ups. Preview `knowz repo setup --vault ID --agents CLIENTS --participation guide --dry-run`. Substitute `verify` only for requested reminders. Show the files and get permission before applying without the preview flag. Leave telemetry and client trust unchanged.
+- Ask the user to review client permissions and reopen the project. Check `knowz repo agents doctor`. Report which files are configured separately from whether a hook ran. Test retrieval using `knowz repo agents search "topic" --json`, passing `--receipt KEY` if supplied by a hook. Do not upload prompts or create a test note.
+- For an authorized update, follow the normal save and duplicate checks. Run `knowz repo agents verify ITEM_ID --receipt KEY --contains "non-sensitive phrase from this update"`. Report the verified ID or pending state. Preview removal with `knowz repo agents remove --agents CLIENTS --dry-run`.
 ```
 
 #### .agents/skills/knowz-register/SKILL.md
@@ -1114,10 +1123,11 @@ Browse vault contents. Call list_topics and list_vault_contents.
 ```toml
 # .gemini/commands/knowz/setup.toml
 description = "Connect Gemini CLI to Knowz and choose vaults"
-prompt = """Read .agents/skills/knowz-setup/SKILL.md for full instructions.
+prompt = """Use the installed knowz-setup skill when available. Use Gemini settings for this client.
 Check for a working connection first: the knowz CLI (knowz whoami) or a list_vaults tool. If one works, go straight to choosing vaults.
 Otherwise check enterprise.json for a custom endpoint and ask the user to run: gemini mcp add --transport http --scope user knowz {mcp_endpoint}, then /mcp auth knowz.
 Never ask for a password or an API key in chat, and do not read other tools' config files for one.
+After checking the connection, offer the optional project setup once. Skip leaves the checkout unchanged. For guidance or verification reminders, check knowz repo agents --help (CLI 0.5.17+). Offer knowz repo agents in the trusted root. Confirm the profile, exact vault ID, clients and file preview before applying. Leave trust decisions to the user. Run knowz repo agents doctor afterward. Never upload prompts or create a test note.
 <ARGS/>"""
 ```
 
