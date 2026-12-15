@@ -631,7 +631,8 @@ function parseCodexSection(section) {
     const subSection = section.slice(start, end);
     const fence = extractFence(subSection, 'markdown');
     if (fence) {
-      files.set(headers[i].filepath, { content: fence.content, lang: 'markdown' });
+      // The adapter's closing fence consumes the source file's final newline.
+      files.set(headers[i].filepath, { content: fence.content + '\n', lang: 'markdown' });
     }
   }
 
