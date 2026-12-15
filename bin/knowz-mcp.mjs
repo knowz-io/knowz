@@ -631,7 +631,8 @@ function parseCodexSection(section) {
     const subSection = section.slice(start, end);
     const fence = extractFence(subSection, 'markdown');
     if (fence) {
-      files.set(headers[i].filepath, { content: fence.content, lang: 'markdown' });
+      // The adapter's closing fence consumes the source file's final newline.
+      files.set(headers[i].filepath, { content: fence.content + '\n', lang: 'markdown' });
     }
   }
 
@@ -1549,9 +1550,20 @@ async function cmdInstall(opts) {
     console.log(`                  then set ${CODEX_BEARER_TOKEN_ENV_VAR} and restart Codex`);
   }
   if (selectedPlatforms.includes('gemini')) {
-    console.log('    Gemini:      /knowz-setup  or  /mcp auth knowz');
+    console.log('    Gemini:      /knowz:setup  or  /mcp auth knowz');
   }
   console.log('');
+  console.log(projectSetupHint());
+}
+
+function projectSetupHint() {
+  return [
+    'Optional project setup with Knowz CLI 0.5.17 or later',
+    '  Run knowz repo agents in a trusted project to preview changes.',
+    '  Choose Claude Code, Codex, Gemini CLI, Antigravity, Grok Build or Cursor.',
+    '  Skip setup to keep your current workflow. Grok terminal uses manual checks.',
+    '  Review host permissions and run knowz repo agents doctor after setup.',
+  ].join('\n');
 }
 
 async function cmdUninstall(opts) {
@@ -1757,6 +1769,7 @@ async function cmdUpgrade(opts) {
   console.log('');
   console.log(`${c.green}${c.bold}${BRAND} MCP upgraded to v${VERSION}${c.reset}`);
   console.log('');
+  console.log(projectSetupHint());
 }
 
 function cmdHelp() {
@@ -1795,7 +1808,9 @@ ${c.bold}After installation:${c.reset}
   Claude Code:  /knowz setup
   Codex:        codex mcp add knowz --url ${MCP_ENDPOINT} --bearer-token-env-var ${CODEX_BEARER_TOKEN_ENV_VAR}
                 set ${CODEX_BEARER_TOKEN_ENV_VAR} and restart Codex
-  Gemini:       /knowz-setup     or  /mcp auth knowz
+  Gemini:       /knowz:setup     or  /mcp auth knowz
+
+${projectSetupHint()}
 `);
 }
 

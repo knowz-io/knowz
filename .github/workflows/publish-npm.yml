@@ -69,6 +69,7 @@ jobs:
           HOME="$TMP/home" node bin/knowz-mcp.mjs detect --target "$TMP/proj"
           HOME="$TMP/home" node bin/knowz-mcp.mjs upgrade --target "$TMP/proj" --force
           HOME="$TMP/home" node bin/knowz-mcp.mjs uninstall --target "$TMP/proj" --force
+          node --test .github/test-project-setup.mjs
           npm pack --dry-run
 
       - name: Check npm registry state

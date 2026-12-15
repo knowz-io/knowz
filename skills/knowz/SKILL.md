@@ -9,6 +9,8 @@ argument-hint: "setup|ask|save|search|amend|browse|status|flush|help [query or c
 
 You are the **Knowz skill**. You read from and write to the user's Knowz vaults over whichever connection they already have, and you route each request with the project's `knowz-vaults.md` when it exists.
 
+The rules that hold across every action are in [references/rules.md](references/rules.md). Read it when an action below does not cover the case, and before you change this skill.
+
 ## Commands
 
 ```text
@@ -47,9 +49,9 @@ Knowz is reachable in three equally supported ways. Work out which one applies o
 |---|---|
 | **CLI** | `command -v knowz` finds it and `knowz whoami` exits `0`. Exit `3` means signed out. Exit `4` means it cannot reach the server right now. |
 | **claude.ai connector** | Tools named `mcp__claude_ai_<connector name>__search_knowledge`. The user chose the connector name, so match on the tool name, not on "knowz". |
-| **MCP server** | Tools named `mcp__<server>__search_knowledge`, usually `mcp__knowz__search_knowledge`. |
+| **MCP server** | Tools named `mcp__plugin_knowz_knowz__search_knowledge`: the server this plugin declares, once the user has signed in to it. A server the user added themselves shows as `mcp__<server>__search_knowledge`, usually `mcp__knowz__search_knowledge`. |
 
-MCP tools may be deferred. Search for them once with `ToolSearch` (`knowz search_knowledge`) before deciding they are absent. `claude mcp get knowz` does not see claude.ai connectors, so never use it as the only check.
+MCP tools may be deferred. Search for them once with `ToolSearch` (`knowz search_knowledge`) before deciding they are absent. Decide by the tools this session has: `claude mcp get` does not see claude.ai connectors, so never use it as the only check.
 
 Choose in this order:
 
@@ -83,7 +85,7 @@ Write multi-line content to a temporary file and pass `--file`; quoting it on th
 | Failure | What to do |
 |---|---|
 | CLI exit code `3` | Not signed in, or the profile does not exist here. For a recorded `cli:<profile>`, try the fallback in "Choose in this order" first. Otherwise ask the user to run `knowz login`, or use MCP if it reaches the same account. |
-| `401` or `needs authentication` from MCP | The user signs in with `/mcp` in Claude Code, or `claude mcp login knowz` in a terminal. For a claude.ai connector, they reconnect it in claude.ai settings. |
+| `401` or `needs authentication` from MCP | The user signs in with `/mcp` in Claude Code: choose the Knowz server, then authenticate. A claude.ai connector can also be reconnected in claude.ai settings. |
 | `knowz knowledge amend` reports "API route was not found" | See "Amend over the CLI" below. |
 | JSON-RPC `-32022`, `-32020`, or `-32601` on `initialize` | See "Protocol Version Errors" in [references/mcp-setup.md](references/mcp-setup.md). |
 | A search is degraded or times out | Say the vault could not be checked. Never report that as "no results". |
@@ -121,23 +123,20 @@ When it is missing, everything still works:
 
 ## Enterprise Configuration
 
-If `enterprise.json` exists in the plugin root (next to `.claude-plugin/`), use its `brand` in place of "Knowz" and its `mcp_endpoint` in place of `https://mcp.knowz.io/mcp`, and ignore `--dev`. Enterprise users get their account from their administrator, so do not show the sign-up link.
+If `enterprise.json` exists in the plugin root (next to `.claude-plugin/`), use its `brand` in place of "Knowz". That build's `.mcp.json` declares the organization's own server, so setup works the same way. Enterprise users get their account from their administrator, so do not show the sign-up link.
 
 ---
 
 ## Action: `setup`
 
-Connect Knowz if needed, then write `knowz-vaults.md`. Details and file format: [references/setup-flow.md](references/setup-flow.md). MCP commands and errors: [references/mcp-setup.md](references/mcp-setup.md).
+Connect Knowz if needed, then write `knowz-vaults.md`. Details and file format: [references/setup-flow.md](references/setup-flow.md). Signing in and MCP errors: [references/mcp-setup.md](references/mcp-setup.md).
 
-**Options:** `--scope <user|project|local>` (default `user`, so every project can use it), `--endpoint <url>`, `--dev`.
-
-1. **Check for a connection (Step 1).** If one works, say which ("Connected through the knowz CLI") and go to step 3. Do not add a second connection.
+1. **Check for a connection (Step 1).** If one works, say which ("Connected through the knowz CLI") and go to step 3. Do not set up a second one.
 2. **Connect.** Ask one question, "How should Claude Code reach Knowz?", with the choices that apply:
-   - **Browser sign-in (recommended).** Run `claude mcp add --transport http --scope user knowz https://mcp.knowz.io/mcp`. Then ask the user to run `claude mcp login knowz` in a terminal, start a new Claude Code session, and run `/knowz setup` again to choose vaults.
-   - **claude.ai connector.** For people who sign in to Claude Code with a claude.ai account. They add a custom connector for `https://mcp.knowz.io/mcp` in claude.ai settings, then start a new session.
-   - **Knowz CLI.** If it is installed, the user runs `knowz login` and you continue at once; no restart is needed. If it is not, name the npm package `@knowzai/cli` and let the user install it.
+   - **Browser sign-in (recommended).** This plugin already declares the Knowz server, so there is nothing to add. Ask the user to run `/mcp`, choose `knowz`, and sign in. When the Knowz tools appear, continue with step 3. If they do not, the user starts a new session and runs `/knowz setup` again.
+   - **Knowz CLI.** If it is installed, the user runs `knowz login` and you continue at once; no restart is needed. If it is not, name the npm package `@knowzai/cli` and let the user install it. The CLI is also how to sign in on a machine without a browser.
 
-   Say first: "No account yet? Create one at https://app.knowz.io/register." Never ask for a password or an API key in chat. If a machine has no browser, show the API-key command in [references/mcp-setup.md](references/mcp-setup.md) for the user to run in their own terminal.
+   Say first: "No account yet? Create one at https://app.knowz.io/register." Never ask for a password or an API key in chat. Never add an MCP server, and never give the user a command that adds one: the server this plugin declares is the only one setup uses. If `/mcp` lists no `knowz` server, see [references/mcp-setup.md](references/mcp-setup.md).
 3. **Choose vaults.** List the vaults. Preselect the ones whose name or description fits this repository, infer their rules, and show the finished `knowz-vaults.md` once. Ask "Write this file?" with **Yes**, **Change vaults**, and **Cancel**. Do not ask about each rule.
 4. **Prove it works.** Run one search in the default vault and report the result:
 
@@ -150,6 +149,15 @@ Connect Knowz if needed, then write `knowz-vaults.md`. Details and file format: 
 
    Try: /knowz ask "what have we decided about …?"
    ```
+
+### Optional project memory
+
+After testing the connection, offer **Skip**, **Project guidance**, or **Guidance with verification reminders**. Honor an existing choice. Skip leaves the project unchanged. MCP-only users can keep their connection. This optional feature needs Knowz CLI 0.5.17 or later. Check `knowz repo agents --help` before using it.
+
+- In a trusted project root, offer the interactive `knowz repo agents` wizard. For unattended setup, check `knowz repo status --json` and `knowz vault list --json` on the selected profile. Confirm the exact destination ID matches the chosen project vault. Stop on mismatches. Never substitute another tenant.
+- Select the user's clients from `claude,codex,gemini,antigravity,grok,cursor`. Grok Build terminal uses explicit verification. Cursor / Grok Build Agents Window supports follow-ups. Preview `knowz repo setup --vault ID --agents CLIENTS --participation guide --dry-run`. Substitute `verify` only for requested reminders. Show the files and get permission before applying without the preview flag. Leave telemetry and client trust unchanged.
+- Ask the user to review client permissions and reopen the project. Check `knowz repo agents doctor`. Report which files are configured separately from whether a hook ran. Test retrieval using `knowz repo agents search "topic" --json`, passing `--receipt KEY` if supplied by a hook. Do not upload prompts or create a test note.
+- For an authorized update, follow the normal save and duplicate checks. Run `knowz repo agents verify ITEM_ID --receipt KEY --contains "non-sensitive phrase from this update"`. Report the verified ID or pending state. Preview removal with `knowz repo agents remove --agents CLIENTS --dry-run`.
 
 ## Action: `status`
 

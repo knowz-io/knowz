@@ -315,6 +315,15 @@ Run a smoke test in this order; surface any failure to the user:
 3. Confirm the resolved brand by reading `enterprise.json#/brand` (default `Knowz`).
 
 Report the connection, brand, and vault count back to the user.
+
+### Optional project memory
+
+After testing the connection, offer **Skip**, **Project guidance**, or **Guidance with verification reminders**. Honor an existing choice. Skip leaves the project unchanged. MCP-only users can keep their connection. This optional feature needs Knowz CLI 0.5.17 or later. Check `knowz repo agents --help` before using it.
+
+- In a trusted project root, offer the interactive `knowz repo agents` wizard. For unattended setup, check `knowz repo status --json` and `knowz vault list --json` on the selected profile. Confirm the exact destination ID matches the chosen project vault. Stop on mismatches. Never substitute another tenant.
+- Select the user's clients from `claude,codex,gemini,antigravity,grok,cursor`. Grok Build terminal uses explicit verification. Cursor / Grok Build Agents Window supports follow-ups. Preview `knowz repo setup --vault ID --agents CLIENTS --participation guide --dry-run`. Substitute `verify` only for requested reminders. Show the files and get permission before applying without the preview flag. Leave telemetry and client trust unchanged.
+- Ask the user to review client permissions and reopen the project. Check `knowz repo agents doctor`. Report which files are configured separately from whether a hook ran. Test retrieval using `knowz repo agents search "topic" --json`, passing `--receipt KEY` if supplied by a hook. Do not upload prompts or create a test note.
+- For an authorized update, follow the normal save and duplicate checks. Run `knowz repo agents verify ITEM_ID --receipt KEY --contains "non-sensitive phrase from this update"`. Report the verified ID or pending state. Preview removal with `knowz repo agents remove --agents CLIENTS --dry-run`.
 ```
 
 #### .agents/skills/knowz-register/SKILL.md
@@ -630,11 +639,11 @@ knowz_cmd --version
 If it is not installed, use **Node >=22** and install it globally from npm:
 
 ```bash
-npm i -g @knowzai/cli@0.5.14
+npm i -g @knowzai/cli@0.5.17
 ```
 
 That is the whole command — run it on its own. Do not append an alternative to it: npm treats
-every extra word as another package name, so `npm i -g @knowzai/cli@0.5.14 or cd cli` silently installs
+every extra word as another package name, so `npm i -g @knowzai/cli@0.5.17 or cd cli` silently installs
 the unrelated registry packages `or`, `cd`, and `cli` (the last drags in the deprecated
 `glob@7`/`inflight` chain).
 
@@ -651,6 +660,12 @@ pnpm build
 ```
 
 From that `cli` directory invoke `node packages/cli/bin/run.js`, or return to the repository root before resolving the function above.
+
+## Setting up coding clients in a project
+
+When the user asks for agent onboarding, first check `knowz repo agents --help` and `knowz repo status --json`. With CLI 0.5.17 or newer, offer `knowz repo agents` in an interactive terminal. For unattended setup confirm the intended project, profile, vault ID, clients and mode. Preview `knowz repo setup --vault ID --agents CLIENTS --participation guide --dry-run` first. Apply only authorized choices. Never enable telemetry, change client trust, or default to a personal vault.
+
+Use comma-separated claude, codex, gemini, antigravity, grok (terminal) or cursor (Grok Build desktop). Guide installs project instructions. Verify also installs native reminders where supported. Grok terminal uses explicit checks. Restart clients after reviewing settings. Use `knowz repo agents doctor`, `knowz repo agents search "topic" --json` before edits, and `knowz repo agents verify ITEM_ID --receipt KEY --contains "distinctive saved text"` after authorized updates. Pass the hook receipt to search when provided. Report unverified work. To remove managed sections preview `knowz repo agents remove --agents CLIENTS --dry-run`.
 
 ## Step 2 — Use `--json` for anything you need to parse
 
@@ -693,25 +708,24 @@ Exit codes are meaningful — branch on them rather than scraping text:
 | `find_entities` | `knowz_cmd entities find <type> [--query q] --json` |
 | `list_topics` | `knowz_cmd topics list --json` |
 | `get_statistics` | `knowz_cmd stats --json` |
-| (live chat) | `knowz_cmd chat "<message>" [--vault v] [--mode <mode>] --json` |
+| (live chat) | `knowz_cmd chat "<message>" [--vault v] [--mode Balanced\|Standard\|Creative] --json` |
 | knowledge status | `knowz_cmd knowledge status <id> --json` |
 
 ### Amending
 
-`knowz knowledge amend <id> "<instruction>" --wait --json` exits `0` even when the amendment failed.
-It worked only when the JSON says `"status": "completed"`, or is the amended item itself on older
-servers. After a timeout, read the item before you try again: the change may already be there.
+`knowz_cmd knowledge amend <id> "<instruction>" --wait --json` exits `0` even when the amendment
+failed. It worked only when the JSON says `"status": "completed"`, or is the amended item itself on
+older servers. After a timeout, read the item before you try again: the change may already be there.
 
-Some Knowz servers, including the hosted one at the time of writing, do not offer the route this
-command calls, and it fails with "API route was not found". It is not a problem with the user's CLI
-version. Make the same edit another way:
+Some Knowz servers do not offer the route this command calls, and it fails with "API route was not found". It is not a problem with the user's CLI version. Make the same edit another way:
 
 1. If Knowz MCP tools reach the same vault, use `amend_knowledge_async` there.
 2. Otherwise edit the item yourself. `update` replaces the whole body, so protect other people's changes:
-   - Run `knowz knowledge get <id> --content --json` and keep its `content` as the base. Write it to a
-     temporary file and apply only the requested change.
+   - Run `knowz_cmd knowledge get <id> --content --json` and keep its `content` as the base. Write it
+     to a temporary file and apply only the requested change.
    - Read the item again. If its `content` is no longer the base, start over from the new content.
-   - Send it at once with `knowz knowledge update <id> --file <path> --json`, then read the item to confirm.
+   - Send it at once with `knowz_cmd knowledge update <id> --file <path> --json`, then read the item
+     to confirm.
 
 ## Local-first (no cloud, no MCP) — the CLI's superpower
 
@@ -766,7 +780,7 @@ version. Make the same edit another way:
 
 ## Full command inventory
 
-CLI release: `0.5.14`. Manifest SHA-256: `ea17ffdc8af4b3c4809991606af5e4e9e79a8e67960f90917d982790346eb527`.
+CLI release: `0.5.17`. Manifest SHA-256: `f87349cde5339d522d60b89038626a73f14b24b1b0e7bc47973f0828b2e5526b`.
 This inventory was generated from that release. A newer CLI is fine. With an older one, or when a command or flag is rejected, trust `knowz_cmd <command> --help` over this list and tell the user they can update with `npm i -g @knowzai/cli`.
 Run `knowz <command> --help` for the flags not listed here.
 
@@ -851,7 +865,7 @@ Run `knowz <command> --help` for the flags not listed here.
 
 | Command | What it does | Key flags |
 |---|---|---|
-| `knowz hooks install` | Install Claude Code hooks that auto-capture agent memory (PostToolUse/Stop/SessionEnd/PreCompact) and inject recall (SessionStart). | `--hereforever` `--brand` `--dir` `--global` `--print` `--command-prefix` `--db` |
+| `knowz hooks install` | Install Claude Code raw tool-use telemetry hooks (PostToolUse/SessionEnd/PreCompact) and local recall (SessionStart) — distinct from curated /knowz capture. | `--hereforever` `--brand` `--dir` `--global` `--print` `--command-prefix` `--db` |
 
 ### `index` — Index local code/docs (tree-sitter chunking + graph) and search it offline
 
@@ -987,11 +1001,12 @@ Run `knowz <command> --help` for the flags not listed here.
 
 | Command | What it does | Key flags |
 |---|---|---|
+| `knowz repo agents [action] [value]` | Guide project agent setup, check the bound vault, search and verify saved decisions. | `--hereforever` `--brand` `--path` `--agents` `--dry-run` `--receipt` `--contains` `--no-change` |
 | `knowz repo context [path]` | Emit a bounded local-first context block for agent hooks. | `--hereforever` `--brand` `--inject` `--quiet` `--db` `--max-chars` |
 | `knowz repo graph [path]` | Query local code graph stats, symbols, or file neighborhoods for the bound repository. | `--hereforever` `--brand` `--symbol` `--file` `--neighborhood` `--kind` `--limit` `--offset` |
 | `knowz repo index [path]` | Index the bound repository into its repo-local Knowz SQLite store. | `--hereforever` `--brand` `--force` `--sync` `--passphrase` |
 | `knowz repo search <query>` | Search the bound repository locally using its repo-local Knowz SQLite index. | `--hereforever` `--brand` `--dir` `--limit` |
-| `knowz repo setup [path]` | Bind a repository checkout to a Knowz vault and repo-local SQLite context store. | `--hereforever` `--brand` `--db` `--graph` `--force` `--sync` `--offline` `--create-vault` _(+9 more)_ |
+| `knowz repo setup [path]` | Bind a repository checkout to a Knowz vault and repo-local SQLite context store. | `--hereforever` `--brand` `--agents` `--participation` `--db` `--graph` `--force` `--sync` _(+11 more)_ |
 | `knowz repo status [path]` | Show the Knowz repo binding and local index status. | `--hereforever` `--brand` |
 
 ### `runtime` — Manage the selected selfhosted or contracted portable runtime
@@ -1114,10 +1129,11 @@ Browse vault contents. Call list_topics and list_vault_contents.
 ```toml
 # .gemini/commands/knowz/setup.toml
 description = "Connect Gemini CLI to Knowz and choose vaults"
-prompt = """Read .agents/skills/knowz-setup/SKILL.md for full instructions.
+prompt = """Use the installed knowz-setup skill when available. Use Gemini settings for this client.
 Check for a working connection first: the knowz CLI (knowz whoami) or a list_vaults tool. If one works, go straight to choosing vaults.
 Otherwise check enterprise.json for a custom endpoint and ask the user to run: gemini mcp add --transport http --scope user knowz {mcp_endpoint}, then /mcp auth knowz.
 Never ask for a password or an API key in chat, and do not read other tools' config files for one.
+After checking the connection, offer the optional project setup once. Skip leaves the checkout unchanged. For guidance or verification reminders, check knowz repo agents --help (CLI 0.5.17+). Offer knowz repo agents in the trusted root. Confirm the profile, exact vault ID, clients and file preview before applying. Leave trust decisions to the user. Run knowz repo agents doctor afterward. Never upload prompts or create a test note.
 <ARGS/>"""
 ```
 

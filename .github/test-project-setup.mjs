@@ -1,0 +1,50 @@
+// Exercise only the public installer in a clean home and checkout per case.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+
+const installer = resolve('bin/knowz-mcp.mjs');
+for (const platform of ['claude', 'codex', 'gemini', 'all']) {
+  test(platform + ' offers optional project setup without installing hooks', (t) => {
+    const base = mkdtempSync(join(tmpdir(), 'knowz install '));
+    t.after(() => rmSync(base, { recursive: true, force: true }));
+    const home = join(base, 'home');
+    const project = join(base, 'checkout');
+    mkdirSync(home);
+    mkdirSync(project);
+    const rules = join(project, 'AGENTS.md');
+    writeFileSync(rules, 'Keep existing rules\n');
+    function run(...args) {
+      const child = spawnSync(process.execPath, [installer, ...args, '--target', project, '--force'], {
+        cwd: project, input: '3\n', encoding: 'utf8', timeout: 20000,
+        env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH, XDG_CONFIG_HOME: join(home, '.config') },
+      });
+      assert.equal(child.status, 0, child.stdout + child.stderr);
+      assert.equal(readFileSync(rules, 'utf8'), 'Keep existing rules\n');
+      for (const path of ['.codex/hooks.json', '.agents/hooks.json', '.cursor/hooks.json', '.knowz/repo.json']) {
+        assert.equal(existsSync(join(project, path)), false, path);
+      }
+      for (const path of ['.claude/settings.json', '.gemini/settings.json']) {
+        const settings = join(project, path);
+        if (existsSync(settings)) assert.equal(JSON.parse(readFileSync(settings, 'utf8')).hooks, undefined);
+      }
+      return child.stdout;
+    }
+    const message = run('install', '--platforms', platform);
+    assert.match(message, /knowz repo agents doctor/);
+    const skill = platform === 'claude' ? '.claude/skills/knowz/SKILL.md' : '.agents/skills/knowz-setup/SKILL.md';
+    assert.match(readFileSync(join(project, skill), 'utf8'), /knowz repo agents verify/);
+    if (platform === 'gemini' || platform === 'all') {
+      assert.match(message, /\/knowz:setup/);
+      assert.match(readFileSync(join(project, '.gemini/commands/knowz/setup.toml'), 'utf8'), /knowz repo agents doctor/);
+    }
+    run('detect');
+    assert.match(run('upgrade'), /knowz repo agents doctor/);
+    assert.match(readFileSync(join(project, skill), 'utf8'), /knowz repo agents remove/);
+    run('uninstall');
+    assert.equal(existsSync(join(project, skill)), false);
+  });
+}

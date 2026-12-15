@@ -60,11 +60,10 @@ New to Knowz? Create an account at https://app.knowz.io/register first. Then, in
 
 | Connection | How you sign in |
 |------------|-----------------|
-| MCP server | Browser sign-in with `claude mcp login knowz` |
-| claude.ai connector | In your claude.ai settings |
+| The Knowz MCP server, which this plugin declares | Run `/mcp`, choose `knowz`, and sign in through the browser |
 | Knowz CLI (`npm i -g @knowzai/cli`) | `knowz login` |
 
-All three work the same way afterwards. Setup never asks for a password or an API key in chat. It then suggests vaults for the project and writes `knowz-vaults.md` after you confirm. The file holds no credentials, so you can commit it for your team.
+A Knowz connector you already have in claude.ai keeps working too. All of them work the same way afterwards. Setup never asks for a password or an API key in chat. It then suggests vaults for the project and writes `knowz-vaults.md` after you confirm. The file holds no credentials, so you can commit it for your team.
 
 Then try it:
 
@@ -75,6 +74,22 @@ Then try it:
 /knowz search "authentication patterns"
 /knowz browse
 ```
+
+## Project memory for coding clients
+
+From a trusted project root run `knowz repo agents` with Knowz CLI 0.5.17 or later. Select the exact vault and clients, review the affected files, then choose whether to apply. Guidance and optional reminders are separate from tool activity capture. Existing MCP users can skip this setup.
+
+Claude Code, Codex, Gemini CLI, Antigravity and Cursor / Grok Build Agents Window support reminders. Grok Build terminal can verify decisions with the same CLI commands. Review client permissions before starting a new session. Run `knowz repo agents doctor` to check the project. To undo the install, preview `knowz repo agents remove --agents all --dry-run` first.
+
+### Try it in a fresh checkout
+
+1. Install [Knowz CLI](https://github.com/knowz-io/knowz-cli), run `knowz login --sso` if needed and confirm the work profile with `knowz whoami`. Keep `.knowz/` out of Git. Each checkout needs its own vault binding.
+2. Run `knowz repo agents`. Choose **Guidance** for project instructions alone, or **Verify** for instructions plus supported reminders. Decline the preview to cancel. A noninteractive preview for two clients looks like `knowz repo setup --vault VAULT_ID --agents codex,gemini --participation verify --dry-run`. Replace VAULT_ID with a value from `knowz vault list --json`.
+3. Verify that your client can run `knowz` on its PATH. Review project hooks and permissions, then start a new session. Codex requires hook approval separately from workspace trust. Inspect `/hooks` in Codex, Claude Code or Gemini CLI. For Grok Build terminal, use `grok inspect` to confirm the project rule. In a shared checkout it can also see Cursor settings that do not run in the terminal.
+4. Ask your agent to search for an existing decision and report the vault and receipt. A working search uses `knowz repo agents search "project topic" --json`, with `--receipt KEY` when a hook supplied one. Keep queries free of secrets. For a read-only check, finish with `knowz repo agents skip --receipt KEY --no-change`.
+5. On the next authorized save, verify the result with `knowz repo agents verify ITEM_ID --receipt KEY --contains "distinctive text from this update"`. Use the returned item ID, receipt and at least 12 non-sensitive characters. This checks the vault, update time and matching content. A receipt expires after 24 hours.
+
+Reminders can request one follow-up. They cannot guarantee an agent saved every decision. Setup never grants permissions or enables transcript uploads. Switch to guidance to remove the selected reminders while keeping project instructions.
 
 ## Commands
 
@@ -96,7 +111,13 @@ Then try it:
 
 The Knowz plugin for Claude Code is installed from the plugin marketplace (`knowz@knowz-skills`). The `@knowzai/mcp` npm package publishes these plugin and skill assets.
 
-The remote Knowz MCP server runs over Streamable HTTP at `https://mcp.knowz.io/mcp` and speaks MCP revisions `2024-11-05` through `2026-07-28` ("MCP 2.0", stateless). For offline / local-first use, the Knowz CLI (`@knowzai/cli`) also provides a local stdio MCP server via `knowz mcp serve`.
+The plugin declares one MCP server in [`.mcp.json`](./.mcp.json): the hosted Knowz server at `https://mcp.knowz.io/mcp`. It runs over Streamable HTTP, speaks MCP revisions `2024-11-05` through `2026-07-28` ("MCP 2.0", stateless), and offers no tools until you sign in to it with `/mcp`. The plugin adds no other server and never asks you to add one.
+
+Its tools read your vaults (`search_knowledge`, `ask_question`, `list_vaults`, `list_vault_contents`, `get_knowledge_item`, and related lookups) and write to them (`create_knowledge`, `update_knowledge`, `amend_knowledge_async`, `create_vault`, comments, and file attachments). The skills never write without your confirmation. [DEV_GUIDE.md](./DEV_GUIDE.md#mcp-tools-available) lists the tool groups.
+
+A Knowz connector you already have in claude.ai keeps working next to it, and you do not need to sign in to both.
+
+For offline and local-first work, use the Knowz CLI (`@knowzai/cli`).
 
 ### Skills over MCP (`io.modelcontextprotocol/skills`)
 
@@ -122,7 +143,7 @@ Works fully standalone too. No KnowzCode required.
 
 ## Privacy & Support
 
-The Knowz plugin is a local Claude Code plugin. It connects to the Knowz MCP server only after the user configures Knowz and invokes or enables vault workflows. It never writes to a vault without confirmation.
+The Knowz plugin is a local Claude Code plugin. It declares the Knowz MCP server, which answers only after the user signs in, and it reads or writes vault content only when the user invokes or enables vault workflows. It never writes to a vault without confirmation.
 
 - Privacy policy: [../PRIVACY.md](../PRIVACY.md) and https://knowz.io/privacy
 - Support contact: support@knowz.io

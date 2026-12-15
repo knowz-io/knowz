@@ -1,12 +1,13 @@
 # knowz skill: rules that apply to every action
 
-`SKILL.md` describes what each action does. These rules hold across all of them, and for anyone editing this directory.
+[`SKILL.md`](../SKILL.md) describes what each action does. These rules hold across all of them, and for anyone editing this skill.
 
 ## Connections
 
 - The `knowz` CLI, a claude.ai connector, and an MCP server are equal. Nothing may assume a server named `knowz`, and nothing may stop because only one of the three is present.
 - Two connections can be two accounts. Never retry a write on another connection unless it reaches the same vault ID.
 - Never ask for a password or an API key in chat. Accounts are created on the sign-up page.
+- The plugin declares its MCP server in `.mcp.json`, and the user signs in to it with `/mcp`. No text in this plugin may tell Claude or the user to add an MCP server, by command or by address. The Claude plugin directory refuses a plugin whose text adds a server that it does not declare.
 
 ## Writes
 
