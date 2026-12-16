@@ -636,6 +636,18 @@ function parseCodexSection(section) {
     }
   }
 
+  // Shared helpers use the same managed-file preflight, upgrade and cleanup
+  // as SKILL.md. Only package-owned supporting files belong in this template.
+  const auto = join(PKG_ROOT, 'skills', 'knowz-auto');
+  if (files.has('.agents/skills/knowz-auto/SKILL.md')) {
+    for (const dir of ['scripts', 'references']) {
+      for (const name of listRelativeFiles(join(auto, dir))) {
+        const key = '.agents/skills/knowz-auto/' + dir + '/' + name.replaceAll('\\', '/');
+        files.set(key, { content: readFileSync(join(auto, dir, name), 'utf8'), lang: 'asset' });
+      }
+    }
+  }
+
   // No primary adapter file for knowz-mcp (we don't write AGENTS.md)
   return { primary: null, files };
 }
@@ -1249,11 +1261,11 @@ function installCodexGemini(dir, selectedPlatforms, opts, templates) {
     // Replace only exact manifest-owned (or exact generated-legacy) skill
     // directories, keeping all unrelated shared .agents/skills entries intact.
     prepareManagedCodexSkillsForCopy(join(installBase, '.agents', 'skills'), currentEntries);
-    for (const [relativePath, { content }] of codexTemplateSet.files) {
+    for (const [relativePath, { content, lang }] of codexTemplateSet.files) {
       let filePath;
       filePath = join(installBase, relativePath);
       ensureDir(dirname(filePath));
-      writeFileSync(filePath, injectVersion(content));
+      writeFileSync(filePath, lang === 'asset' ? content : injectVersion(content));
       installedFiles.push(filePath);
     }
     reconcileManagedCodexSkills(join(installBase, '.agents', 'skills'), currentEntries);

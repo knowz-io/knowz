@@ -41,10 +41,19 @@ for (const platform of ['claude', 'codex', 'gemini', 'all']) {
       assert.match(message, /\/knowz:setup/);
       assert.match(readFileSync(join(project, '.gemini/commands/knowz/setup.toml'), 'utf8'), /knowz repo agents doctor/);
     }
+    const helper = join(project, platform === 'claude' ? '.claude' : '.agents', 'skills', 'knowz-auto');
+    const verifyAssets = () => {
+      for (const name of ['scripts/lookup.mjs', 'scripts/guidance.mjs', 'scripts/memory.mjs', 'scripts/context.mjs', 'scripts/imports.mjs', 'scripts/rules.mjs', 'references/memory.md', 'references/guidance.md']) {
+        assert.deepEqual(readFileSync(join(helper, name)), readFileSync(join('skills/knowz-auto', name)));
+      }
+    };
+    verifyAssets();
     run('detect');
     assert.match(run('upgrade'), /knowz repo agents doctor/);
     assert.match(readFileSync(join(project, skill), 'utf8'), /knowz repo agents remove/);
+    verifyAssets();
     run('uninstall');
+    assert.equal(existsSync(helper), false);
     assert.equal(existsSync(join(project, skill)), false);
   });
 }
