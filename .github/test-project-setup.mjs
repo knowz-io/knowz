@@ -42,7 +42,17 @@ for (const platform of ['claude', 'codex', 'gemini', 'all']) {
       assert.match(readFileSync(join(project, '.gemini/commands/knowz/setup.toml'), 'utf8'), /knowz repo agents doctor/);
     }
     const helper = join(project, platform === 'claude' ? '.claude' : '.agents', 'skills', 'knowz-auto');
+    const secretSkills = (platform === 'all' ? ['.agents', '.claude'] :
+      [platform === 'claude' ? '.claude' : '.agents']).map(root =>
+        join(project, root, 'skills', 'knowz-secrets', 'SKILL.md'));
     const verifyAssets = () => {
+      for (const path of secretSkills) {
+        const content = readFileSync(path, 'utf8');
+        assert.match(content, /generate_personal_secret/);
+        assert.match(content, /deliver_personal_secret/);
+        assert.match(content, /never retry/);
+        assert.doesNotMatch(content, /allowed-tools|--clipboard|pbpaste/);
+      }
       for (const name of ['scripts/lookup.mjs', 'scripts/guidance.mjs', 'scripts/memory.mjs', 'scripts/context.mjs', 'scripts/imports.mjs', 'scripts/rules.mjs', 'references/memory.md', 'references/guidance.md']) {
         assert.deepEqual(readFileSync(join(helper, name)), readFileSync(join('skills/knowz-auto', name)));
       }
@@ -53,6 +63,7 @@ for (const platform of ['claude', 'codex', 'gemini', 'all']) {
     assert.match(readFileSync(join(project, skill), 'utf8'), /knowz repo agents remove/);
     verifyAssets();
     run('uninstall');
+    for (const path of secretSkills) assert.equal(existsSync(path), false);
     assert.equal(existsSync(helper), false);
     assert.equal(existsSync(join(project, skill)), false);
   });
