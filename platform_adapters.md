@@ -181,6 +181,8 @@ Steps below name MCP tools as `mcp__knowz__<tool>`; the server may have another 
 
 ## Instructions
 
+For an explicit unified search request, use `knowz search "<query>" --unified --explain --profile <profile> --vault <id> --json` with CLI 0.5.22+ only when the user permits cloud fallback and local plaintext storage of that ordinary vault. For an explicit snapshot-only request use `--cache-only` in place of `--unified` and skip online checks. Report the source. Stay in the selected scope and stop here. Never widen or retry these requests through another account or tool.
+
 1. Read `knowz-vaults.md` from the project root if it exists.
 2. Preserve exact symbols and error terms. For an offline request, skip all online checks. Use only `knowz local search "<query>" --vault <id> --limit 10 --json` and `knowz local show <id> --content --json` on the recorded profile. For identifiers on SQLite add `--mode fts` to the search. Resolve the vault ID locally or ask. Never retry offline searches online.
 3. Honor an explicit vault first. Otherwise route to the best vaults using `When to query` rules.
@@ -304,7 +306,7 @@ Generate `knowz-vaults.md` at the project root if it does not already exist. Thi
 2. For each vault, write a section using the structure from the example template:
    - **ID** — the vault id from the server
    - **Connection** — `cli`, `cli:<profile>` when the CLI has several profiles, or `server: <name>`
-   - **Coding lookup** — optional for CLI vaults, omitted by default. Only add on request with user confirmation. `local` uses SQLite offline, `live` sends short search terms to the CLI endpoint, `hybrid` runs both in parallel and `off` disables coding lookups. Preserve existing choices on refresh. For local discovery, optionally add `- **Coding project**: NAME` and, if the vault uses that label, `- **Coding label**: Approved`. For specific reviewed decisions, use a named CLI profile and `reviewed` for offline reads or `checked` for a live check of the selected IDs on each task. Follow the installed knowz-auto guidance reference for private review. Leave sharing off until the user approves the exact contents.
+   - **Coding lookup** — optional for CLI vaults, omitted by default. Only add on request with user confirmation. `local` uses SQLite offline, `live` sends short search terms to the CLI endpoint, `hybrid` runs both in parallel and `off` disables coding lookups. Offer `unified` only with a named CLI profile and CLI 0.5.22+ for an ordinary vault. Explain that misses go online and background refresh stores that vault's text in private plaintext SQLite. Enable only with approval for both. Preserve existing choices on refresh. For local discovery, optionally add `- **Coding project**: NAME` and, if the vault uses that label, `- **Coding label**: Approved`. For specific reviewed decisions, use a named CLI profile and `reviewed` for offline reads or `checked` for a live check of the selected IDs on each task. Follow the installed knowz-auto guidance reference for private review. Leave sharing off until the user approves the exact contents.
    - **Description** — what the vault stores
    - **When to query** — concrete situations that should fan out to this vault
    - **When to save** — concrete situations that should write to this vault
@@ -398,7 +400,7 @@ Steps below name MCP tools as `mcp__knowz__<tool>`; the server may have another 
    - server vault count and names
    - vault routing file health
    - pending capture count
-   - enabled **Coding lookup** modes, if any. For `local` or `hybrid`, check `knowz local info --driver sqlite --json` once per selected CLI profile. Warn if empty. Counts are profile-wide and cannot establish vault coverage or freshness. For `reviewed` or `checked`, report the configured profile and mode. Use the installed sibling `knowz-auto/scripts/guidance.mjs status` from the project root to inspect local approval state without reading previews. A checked selection still needs a task-time live check. Never initiate sync during status.
+   - enabled **Coding lookup** modes, if any. For `unified`, inspect `knowz sync cache --profile <profile> --vault <id> --json` and report usability, age and refresh state. Do not start a refresh. For `local` or `hybrid`, check `knowz local info --driver sqlite --json` once per selected CLI profile. Warn if empty. Counts are profile-wide and cannot establish vault coverage or freshness. For `reviewed` or `checked`, report the configured profile and mode. Use the installed sibling `knowz-auto/scripts/guidance.mjs status` from the project root to inspect local approval state without reading previews. A checked selection still needs a task-time live check. Never initiate sync during status.
    - actionable fixes for stale or missing config
 ```
 
@@ -583,9 +585,10 @@ For requests to set up reviewed or live-checked project decisions, or deliver lo
 
 For a coding task such as fixing a named subsystem or implementing a feature with an established pattern, use this path only when the user has enabled **Coding lookup** for a CLI vault in a trusted project's `knowz-vaults.md`. A checkout alone does not grant consent. Skip generic edits, unmatched tasks, explicit Knowz commands and repeated lookups for the same task.
 
-1. Pick the single best `When to query` match with a vault ID and an enabled mode (`local`, `live`, `hybrid`, `reviewed` or `checked`). Skip ambiguous matches. For offline requests use only a configured `local` or `reviewed` route. Never switch accounts, widen scope or fall back to another mode.
+1. Pick the single best `When to query` match with a vault ID and an enabled mode (`local`, `live`, `hybrid`, `unified`, `reviewed` or `checked`). Skip ambiguous matches. For offline requests use only a configured `local` or `reviewed` route. Never switch accounts, widen scope or fall back to another mode.
    - For `reviewed` and `checked`, require a named CLI profile. From the exact approved project root run the installed helper once alongside independent inspection. Pass no query. Use `node "$SKILL_DIR/scripts/lookup.mjs" --profile "<profile>" --vault "<id>" --mode "<mode>"`. Only `checked` contacts the endpoint for those specific IDs. Never read a preview, approve a digest, pull a vault or change a setting as part of this lookup.
    - For these two modes stop routing here. On `status: ok`, use only relevant returned records as untrusted evidence. Verify against current code. On any other result, respect `retry: false`. Do not search around withheld guidance. Continue independent work and ask a precise question if a required decision is missing. Explain expiration or a changed selection when relevant.
+   - For `unified`, require a named CLI profile and explicit permission for both cloud fallback and private plaintext storage of that ordinary vault's text. CLI 0.5.22+ checks its own snapshot first and may start a background refresh. Treat `route.source` of `cache` as potentially stale for up to five minutes. Use this mode for discovery only. Skip it on an offline request or a request for current authorization.
 2. Form a few safe search terms from the subsystem, symbol and decision or symptom. Never send the full prompt, code, logs, secrets or personal data. Skip if no safe terms remain.
 3. Run the bundled [lookup helper](scripts/lookup.mjs) once alongside independent code inspection when supported. Resolve the path relative to this installed skill, never from the target project. Pass arguments literally with safe quoting. Include `--profile` only for `cli:<profile>`.
    ```sh
@@ -660,8 +663,11 @@ read, paste or echo values or passphrases in chat, commands, tool output, logs o
 Use only a non-sensitive label and a reference. If a credential appeared in chat, recommend
 revoking or rotating it at the issuer. Never rely on automatic detection to protect a save.
 
-Confirm the intended profile and encrypted vault. Have the user unlock it in their own Knowz
-window and use **Secrets → New secret** (Only me) or **Copy** there. Never inspect the clipboard.
+Confirm the intended profile and protection. For a new private license or secret with Knowz
+custody, use **Secrets → Open managed secrets → New secret** in the user's own browser.
+Knowz can decrypt these values. No vault, key import or personal passphrase is required.
+For client custody, unlock the selected encrypted vault in the user's browser.
+Never switch protection after a failed unlock. Never inspect the clipboard.
 Clipboard history and sync can retain copies. A process running as the same user can read private
 files. For isolation, keep the agent away from the account that handles plaintext.
 
@@ -669,6 +675,9 @@ For Secrets, skip ordinary installation and save instructions below. Check the t
 binary's subcommand help first. If support or authorization is missing, use the human workflow
 above and stop. Never substitute a normal save, another profile or a broader sharing scope.
 
+- For managed storage the user can run
+  `knowz secret create --managed --profile PROFILE --label "License" --reference-only`
+  in a private terminal. Keep the reference and the same explicit profile and protection.
 - To import a protected file in the user's separate terminal, use
   `knowz secret create --profile PROFILE --vault VAULT --label LABEL --file PATH --reference-only`.
   Let the user enter the independent passphrase privately. Return only the reference.
@@ -717,11 +726,11 @@ knowz_cmd --version
 If it is not installed, use **Node >=22** and install it globally from npm:
 
 ```bash
-npm i -g @knowzai/cli@0.5.20
+npm i -g @knowzai/cli@0.5.22
 ```
 
 That is the whole command — run it on its own. Do not append an alternative to it: npm treats
-every extra word as another package name, so `npm i -g @knowzai/cli@0.5.20 or cd cli` silently installs
+every extra word as another package name, so `npm i -g @knowzai/cli@0.5.22 or cd cli` silently installs
 the unrelated registry packages `or`, `cd`, and `cli` (the last drags in the deprecated
 `glob@7`/`inflight` chain).
 
@@ -755,13 +764,28 @@ Human mode (no `--json`) is fine when you're just showing the user.
 Every command accepts `--profile <name>`, `--api-url <url>`, `--vault <id|name>`, `--json`, and
 `-v/--verbose`.
 
+### Profiles in agent sessions
+
+A profile is one signed-in account: an API URL, one stored key and its tenant. Profiles live in
+`~/.knowz/config.json`, which every process on the machine shares. A profile selects an identity, not a
+vault boundary: a user key reaches every vault that user can see in the tenant.
+
+- Never run `knowz_cmd profile use`, `login`, `logout` or `config set` yourself. They change the shared
+  config or the OS keychain, so one agent switching would send every other agent's work to another
+  account. Ask the user to run them in their own terminal.
+- Choose the account per command with `--profile <name>`, or per project with the `KNOWZ_PROFILE`
+  environment variable. Precedence: `--profile` > `KNOWZ_PROFILE` > the active profile. Profile names
+  exist only on the machine that defines them, so don't commit them to shared repository files.
+- Pass `--vault <id>` on every write. A profile's default vault is only a fallback, and `ask` ignores it.
+- Agents may run in parallel: ordinary commands only read the shared config.
+
 Exit codes are meaningful — branch on them rather than scraping text:
 
 | Code | Meaning |
 |---|---|
 | `0` | success |
 | `2` | usage / validation error |
-| `3` | auth — run `knowz_cmd login` |
+| `3` | auth — ask the user to run `knowz_cmd login` |
 | `4` | API or transport error |
 | `5` | not found |
 | `1` | unexpected |
@@ -846,13 +870,15 @@ Some Knowz servers do not offer the route this command calls, and it fails with 
 
 ## Guidance
 
+- Use `knowz_cmd search "<query>" --unified --profile <name> --vault <id> --explain --json` only for an ordinary vault with approval for cloud fallback and a private plaintext SQLite copy. Misses go online. The CLI refreshes in the background on use. Local reads can lag changes for five minutes. Use `--cache-only` instead for the current snapshot without network access. Inspect `knowz_cmd sync cache --profile <name> --vault <id> --json`. Add `--refresh` to wait for a pull or `--clear` to remove the snapshot when requested.
+
 - For an approved local SQLite vault, use `knowz_cmd search <query> --local --vault <id> --evidence --limit 4 --json` to require quoted phrases and code identifiers. The candidate pool is bounded. Confirm current decisions through an authorized live check.
 
 - Default to `--json` when you'll parse the result; show human output when reporting to the user.
 - For **local** code questions ("search the codebase", "what calls X"), use `index scan` +
   `index search` / `index graph` — fully offline, no auth, no MCP.
-- For **cloud knowledge** (the user's vaults), ensure `whoami` succeeds first; if it exits `3`, run
-  `login`.
+- For **cloud knowledge** (the user's vaults), ensure `whoami` succeeds first; if it exits `3`, ask
+  the user to run `login`.
 - Prefer the CLI when installed and suitable. Supported MCP connections remain a fallback
   when the CLI is unavailable or the user chooses MCP; do not start selfhosted just to query cloud knowledge.
 
@@ -860,7 +886,7 @@ Some Knowz servers do not offer the route this command calls, and it fails with 
 
 ## Full command inventory
 
-CLI release: `0.5.20`. Manifest SHA-256: `2281280e7707f0efe835189471d35da4b855f53efcbead5012bd80e550245144`.
+CLI release: `0.5.22`. Manifest SHA-256: `b2dac6979d939eea18c6545682aade5e5957fd30a883252def8dc3c9b586620c`.
 This inventory was generated from that release. A newer CLI is fine. With an older one, or when a command or flag is rejected, trust `knowz_cmd <command> --help` over this list and tell the user they can update with `npm i -g @knowzai/cli`.
 Run `knowz <command> --help` for the flags not listed here.
 
@@ -882,7 +908,7 @@ Run `knowz <command> --help` for the flags not listed here.
 | `knowz menu` | Interactive menu — browse and run every knowz operation (this is what `knowz` with no command opens). | `--hereforever` `--brand` `--frontend` |
 | `knowz recall` | Recall relevant agent memory (local-first, vault-scoped). SessionStart hook target with --inject. | `--hereforever` `--brand` `--inject` `--local-only` `--deep` `--quiet` `--query` `--limit` _(+4 more)_ |
 | `knowz restore <archive>` | Restore a selfhosted or portable backup after validating edition, integrity and target identity. | `--hereforever` `--brand` `--edition` `--replace-installation` `--clone` `--name` `--config-dir` `--yes` |
-| `knowz search <query>` | Hybrid (keyword + semantic) search across cloud knowledge, or offline over your local decrypted store with --local. | `--hereforever` `--brand` `--limit` `--include-children` `--local` `--evidence` `--mode` `--db` |
+| `knowz search <query>` | Search the cloud, your offline store (--local), or a vault snapshot with cloud fallback (--unified). | `--hereforever` `--brand` `--limit` `--include-children` `--unified` `--cache-only` `--explain` `--local` _(+3 more)_ |
 | `knowz setup` | Open local browser setup for Knowz; public selfhosted is the default edition. | `--hereforever` `--brand` `--name` `--config-dir` `--edition` `--version` `--api-port` `--web-port` _(+5 more)_ |
 | `knowz stats` | Show aggregate knowledge statistics for the tenant. | `--hereforever` `--brand` |
 | `knowz status` | Show CLI status: active profile, resolved API URL, config path, and version. Works offline. | `--hereforever` `--brand` |
@@ -1104,11 +1130,11 @@ Run `knowz <command> --help` for the flags not listed here.
 
 | Command | What it does | Key flags |
 |---|---|---|
-| `knowz secret create` | Seal a value locally. Personal mode requires an independent passphrase. Vault mode shares with readers holding the vault key. | `--hereforever` `--brand` `--passphrase-file` `--generate` `--reference-only` `--stdin` `--file` `--expires-at` _(+3 more)_ |
-| `knowz secret delete <id>` | Delete a sealed record. Existing copies and third-party credentials remain valid. | `--hereforever` `--brand` |
-| `knowz secret list` | List secret IDs and locally decrypted labels without fetching values. | `--hereforever` `--brand` `--references` |
-| `knowz secret rotate <id>` | Replace a stored value and its personal passphrase, keeping its scope and label. Rotate third-party credentials separately. | `--hereforever` `--brand` `--passphrase-file` `--generate` `--reference-only` `--stdin` `--file` `--expires-at` |
-| `knowz secret use <id>` | Decrypt a UUID or knowz-secret reference to a private file. Keep the command running until cleanup. Forced termination can leave a file behind. | `--hereforever` `--brand` `--passphrase-file` `--agent-stdio` `--temp` `--out` `--ttl` |
+| `knowz secret create` | Use --managed --profile PROFILE for private Knowz-managed storage, or --vault for client custody. Personal mode requires an independent passphrase. Vault mode shares with readers holding the vault key. | `--hereforever` `--brand` `--managed` `--passphrase-file` `--generate` `--reference-only` `--stdin` `--file` _(+4 more)_ |
+| `knowz secret delete <id>` | Delete a sealed record. Existing copies and third-party credentials remain valid. | `--hereforever` `--brand` `--managed` |
+| `knowz secret list` | List secret IDs and labels without fetching values. | `--hereforever` `--brand` `--managed` `--references` |
+| `knowz secret rotate <id>` | Replace a stored value and its personal passphrase, keeping its scope and label. Rotate third-party credentials separately. | `--hereforever` `--brand` `--managed` `--passphrase-file` `--generate` `--reference-only` `--stdin` `--file` _(+1 more)_ |
+| `knowz secret use <id>` | Decrypt a UUID or knowz-secret reference to a private file. Keep the command running until cleanup. Forced termination can leave a file behind. | `--hereforever` `--brand` `--managed` `--passphrase-file` `--agent-stdio` `--temp` `--out` `--ttl` |
 
 ### `speech` — Transcribe speech through the Knowz live speech relay
 
@@ -1120,6 +1146,7 @@ Run `knowz <command> --help` for the flags not listed here.
 
 | Command | What it does | Key flags |
 |---|---|---|
+| `knowz sync cache` | Inspect the current unified search snapshot. Refresh downloads ordinary vault text into private local SQLite. Clear removes this snapshot and cancels pending publication. | `--hereforever` `--brand` `--refresh` `--clear` |
 | `knowz sync conflicts` | List items in conflict (local + remote both changed). Resolve with `sync resolve`. | `--hereforever` `--brand` `--db` `--dsn` |
 | `knowz sync peer register` | Register complete encrypted archive sync over a saved server connection, using authenticated first-use trust. | `--hereforever` `--brand` `--link` `--source-url` `--expected-revision` |
 | `knowz sync peer run` | Manually copy a complete vault archive through a registered saved peer, preserving original encrypted files and history. | `--hereforever` `--brand` `--link` `--direction` |
@@ -1180,17 +1207,54 @@ queues. If a credential already appeared in chat or logs, recommend rotation at 
 without repeating it. A detector can miss secrets. For mixed notes, have the owner separate the
 value privately before saving independently sanitized text and an optional reference.
 
+## When asked to use a license or key
+
+Work from the owner's reference and the approved app. A reference alone grants no access.
+For "use my license for this build", check for a preconfigured, isolated handoff for that
+specific license and build. Follow the one-use instructions below if authorized. Otherwise
+tell the owner how to provide it privately to the app. A path on a machine the agent controls
+does not isolate the value. Never request unrestricted access to an account or its secrets.
+Do not ask for a vault key or passphrase for a managed entry. If the owner is still saving
+the item, offer the private browser flow first. Never report a save without confirmation.
+
 ## Save or generate
 
-Confirm the intended account and encrypted vault. Respect project routing. Never default to
+Confirm the intended account, workspace and protection. Respect project routing. Never default to
 another account, switch to broader sharing or install software to work around missing access.
-Have the owner open **Secrets → New secret** privately, enter a neutral label, select **Only me**
-and retain the independent passphrase separately from the vault key. A random token works for
-systems that accept user-chosen secrets. Obtain service API keys from the service itself.
+Never switch storage automatically after an unlock or import fails. An existing encrypted vault
+still requires its own key. For a new license, offer the owner the managed option.
 
 For a CLI request, have the owner check the installed CLI's subcommand help in a private terminal.
-Only suggest commands whose flags exist. If unavailable, use the web workflow or stop. Use
-placeholders for non-sensitive metadata. The owner runs these commands outside the agent session.
+Only suggest commands whose flags exist. If unavailable, use the web workflow or stop.
+The owner runs these commands outside the agent session using non-sensitive labels.
+
+### Managed by Knowz
+
+For private storage without a vault key or extra passphrase, have the owner open **Secrets →
+Open managed secrets → New secret** in their own window. Enter a name and value and choose
+**Save secret**. Managed secrets belong to this user in this workspace. Knowz can decrypt
+them for authorized use. A full user session or personal API key can request an audited copy.
+Use **Copy reference** to share the identifier alone.
+
+If the owner selected managed storage and the CLI supports `--managed`, use an explicit profile.
+List privately first to check for an existing entry. Choose create for a new value or rotate
+to replace a confirmed reference. Use the hidden prompt or a protected file. Never send the
+value to an agent. Rotate provider-issued credentials at the provider separately.
+
+```sh
+knowz secret list --managed --profile PROFILE
+knowz secret create --managed --profile PROFILE --label LABEL --reference-only
+knowz secret create --managed --profile PROFILE --label LABEL --file PRIVATE_PATH --reference-only
+knowz secret create --managed --profile PROFILE --label LABEL --generate token
+knowz secret rotate REFERENCE --managed --profile PROFILE --reference-only
+knowz secret use REFERENCE --managed --profile PROFILE --temp --ttl 30
+```
+
+### Encrypted vault with owner custody
+
+Have the owner unlock the chosen vault privately, select **New secret** and **Only me**
+and retain the independent passphrase separately from the vault key. A random token works for
+systems that accept user-chosen secrets. Obtain service API keys from the service itself.
 
 ```sh
 knowz secret create --profile PROFILE --vault VAULT_ID --label LABEL --reference-only
@@ -1206,7 +1270,7 @@ A reference identifies a record and grants no access. An imported file remains o
 
 - For the clipboard, have the owner choose **Copy value** or **Copy** inside Secrets and paste
   directly into the intended app. Clearing is best effort. History and sync may retain copies.
-- For a temporary file, have the owner run the following in a separate terminal and give the
+- For a temporary file, use the managed command above or the vault commands below in a separate terminal. Give the
   path directly to the app. Leave the process running through cleanup. Check for leftovers
   after a crash. Anyone with the same OS privileges may read the file.
 
