@@ -1553,7 +1553,9 @@ async function cmdInstall(opts) {
   console.log('');
   console.log(`  ${c.bold}Installed:${c.reset} ${platformNames}`);
   console.log('');
-  console.log(`  ${c.bold}Next steps:${c.reset}`);
+  console.log(projectSetupHint());
+  console.log('');
+  console.log(`  ${c.bold}Optional MCP connection${c.reset}`);
   if (selectedPlatforms.includes('claude')) {
     console.log('    Claude Code: /knowz setup');
   }
@@ -1564,12 +1566,16 @@ async function cmdInstall(opts) {
   if (selectedPlatforms.includes('gemini')) {
     console.log('    Gemini:      /knowz:setup  or  /mcp auth knowz');
   }
-  console.log('');
-  console.log(projectSetupHint());
 }
 
 function projectSetupHint() {
   return [
+    'Local-first search with Knowz CLI 0.5.23 or later',
+    '  In your project, run knowz hybrid and choose a vault.',
+    '  Review local plaintext SQLite storage, online fallback and optional agent use.',
+    '  Check knowz hybrid status, then try knowz search "retry policy" --explain.',
+    '  This setup needs no hooks or MCP connection.',
+    '',
     'Optional project setup with Knowz CLI 0.5.17 or later',
     '  Run knowz repo agents in a trusted project to preview changes.',
     '  Choose Claude Code, Codex, Gemini CLI, Antigravity, Grok Build or Cursor.',

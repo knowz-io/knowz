@@ -35,6 +35,10 @@ for (const platform of ['claude', 'codex', 'gemini', 'all']) {
     }
     const message = run('install', '--platforms', platform);
     assert.match(message, /knowz repo agents doctor/);
+    assert.match(message, /knowz hybrid status/);
+    assert.match(message, /knowz search "retry policy" --explain/);
+    assert.match(message, /plaintext SQLite/);
+    assert.equal(existsSync(join(home, '.knowz', 'hybrid-v1')), false);
     const skill = platform === 'claude' ? '.claude/skills/knowz/SKILL.md' : '.agents/skills/knowz-setup/SKILL.md';
     assert.match(readFileSync(join(project, skill), 'utf8'), /knowz repo agents verify/);
     if (platform === 'gemini' || platform === 'all') {
@@ -59,7 +63,10 @@ for (const platform of ['claude', 'codex', 'gemini', 'all']) {
     };
     verifyAssets();
     run('detect');
-    assert.match(run('upgrade'), /knowz repo agents doctor/);
+    const upgrade = run('upgrade');
+    assert.match(upgrade, /knowz repo agents doctor/);
+    assert.match(upgrade, /knowz hybrid status/);
+    assert.equal(existsSync(join(home, '.knowz', 'hybrid-v1')), false);
     assert.match(readFileSync(join(project, skill), 'utf8'), /knowz repo agents remove/);
     verifyAssets();
     run('uninstall');
