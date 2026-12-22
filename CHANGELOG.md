@@ -1,7 +1,14 @@
 # Changelog
 
-## 0.22.0 · unreleased
+## 0.23.0 · 22 December 2026
 
+- Share small project parameters between Claude Code and Codex after local owner review. The optional prompt hook supports seven-day approvals, corrections, withdrawal and offline export. No hook is installed automatically.
+- See [Portable project decisions](skills/knowz-auto/references/portable.md) for setup, limits and removal.
+
+### Also included from the 0.22.0 development cycle
+
+- Default new private secrets to managed storage in the selected workspace and preserve owner-held vaults.
+- Support one-use creation, rotation and delivery through an isolated host using the Knowz API and crypto SDKs.
 - Start authorized research in an unbound workspace without installing project preferences. Use explicit discovery on CLI 0.5.24+ or ordinary search on 0.5.23 with its profile default.
 - Remove automatic cloud overrides and identity fallback. Update Claude, Codex, Gemini and MCP routing. Use CLI 0.5.24+ for live coding routes without hybrid settings.
 
