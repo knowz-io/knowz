@@ -51,6 +51,16 @@ for (const platform of ['claude', 'codex', 'gemini', 'all']) {
         join(project, root, 'skills', 'knowz-secrets', 'SKILL.md'));
     const verifyAssets = () => {
       for (const path of secretSkills) {
+        for (const [skillName, names] of [
+          ['knowz-auto', ['scripts/portable.mjs', 'scripts/portable-hook.mjs', 'scripts/portable-store.mjs',
+            'scripts/portable-reader.py', 'references/portable.md']],
+          ['knowz-secrets', ['scripts/managed.mjs', 'references/managed-api.md']],
+        ]) {
+          for (const name of names) {
+            assert.deepEqual(readFileSync(join(path, '../..', skillName, name)),
+              readFileSync(join('skills', skillName, name)));
+          }
+        }
         const content = readFileSync(path, 'utf8');
         assert.match(content, /generate_personal_secret/);
         assert.match(content, /deliver_personal_secret/);

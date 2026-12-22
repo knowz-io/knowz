@@ -638,12 +638,13 @@ function parseCodexSection(section) {
 
   // Shared helpers use the same managed-file preflight, upgrade and cleanup
   // as SKILL.md. Only package-owned supporting files belong in this template.
-  const auto = join(PKG_ROOT, 'skills', 'knowz-auto');
-  if (files.has('.agents/skills/knowz-auto/SKILL.md')) {
+  for (const skill of ['knowz-auto', 'knowz-secrets']) {
+    if (!files.has(`.agents/skills/${skill}/SKILL.md`)) continue;
+    const source = join(PKG_ROOT, 'skills', skill);
     for (const dir of ['scripts', 'references']) {
-      for (const name of listRelativeFiles(join(auto, dir))) {
-        const key = '.agents/skills/knowz-auto/' + dir + '/' + name.replaceAll('\\', '/');
-        files.set(key, { content: readFileSync(join(auto, dir, name), 'utf8'), lang: 'asset' });
+      for (const name of listRelativeFiles(join(source, dir))) {
+        const key = `.agents/skills/${skill}/${dir}/` + name.replaceAll('\\', '/');
+        files.set(key, { content: readFileSync(join(source, dir, name), 'utf8'), lang: 'asset' });
       }
     }
   }
