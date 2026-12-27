@@ -51,8 +51,10 @@ for (const platform of ['claude', 'codex', 'gemini', 'all']) {
         join(project, root, 'skills', 'knowz-secrets', 'SKILL.md'));
     const verifyAssets = () => {
       for (const path of secretSkills) {
+        const session = readFileSync(join(path, '../..', 'knowz-session', 'SKILL.md'), 'utf8');
+        assert.ok(session.includes('knowz brief') && session.includes('explicit reporting permission'));
         for (const [skillName, names] of [
-          ['knowz-auto', ['scripts/portable.mjs', 'scripts/portable-hook.mjs', 'scripts/portable-store.mjs',
+          ['knowz-auto', ['scripts/lookup.mjs', 'scripts/portable.mjs', 'scripts/portable-hook.mjs', 'scripts/portable-store.mjs',
             'scripts/portable-reader.py', 'references/portable.md']],
           ['knowz-secrets', ['scripts/managed.mjs', 'references/managed-api.md']],
         ]) {
@@ -80,7 +82,10 @@ for (const platform of ['claude', 'codex', 'gemini', 'all']) {
     assert.match(readFileSync(join(project, skill), 'utf8'), /knowz repo agents remove/);
     verifyAssets();
     run('uninstall');
-    for (const path of secretSkills) assert.equal(existsSync(path), false);
+    for (const path of secretSkills) {
+      assert.equal(existsSync(path), false);
+      assert.equal(existsSync(join(path, '../..', 'knowz-session', 'SKILL.md')), false);
+    }
     assert.equal(existsSync(helper), false);
     assert.equal(existsSync(join(project, skill)), false);
   });

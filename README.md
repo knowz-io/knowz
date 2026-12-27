@@ -102,7 +102,7 @@ knowz search "retryBudget" --cache-only --profile "$PROFILE" --vault "$VAULT_ID"
 
 Local results can lag edits and access changes for five minutes. Expiry stops reads. The file remains under the CLI configuration directory until removed. Run `knowz sync cache --clear --profile "$PROFILE" --vault "$VAULT_ID"` before signing out to remove this snapshot. Use `--refresh` instead of `--clear` to warm it manually. The existing editable offline store stays separate.
 
-For local discovery you can add `- **Coding project**: Payments` to the vault entry. Add `- **Coding label**: Approved` if the team uses that label. The helper keeps those terms in the full-text query even when it relaxes other words. A label is a search hint. Only the [review and approval workflow](skills/knowz-auto/references/guidance.md) enables delivery of pinned decisions.
+For local discovery you can add `- **Coding project**: Payments` to the vault entry. Add `- **Coding label**: Approved` if the team uses that label. The helper checks the project and label against the original words after full-text search. Results must also match the topic, including any required identifiers and quoted phrases. A search for `queue` in `Acme Labs` cannot return a note just because it mentions the project. A label is a search hint. Only the [review and approval workflow](skills/knowz-auto/references/guidance.md) enables delivery of pinned decisions.
 
 The two decision modes require a named CLI profile, Node 22.13+ and review from the exact project root. A changed record or expired approval produces one actionable response. Checked mode verifies the selected IDs live on every request and withholds all records if verification fails. No session hook is required.
 
@@ -114,6 +114,12 @@ To try it directly from this repository without changing project settings:
 
 ```sh
 node knowz/skills/knowz-auto/scripts/lookup.mjs --vault "<vault-id>" --mode local -- "RetryBudget"
+```
+
+To browse local candidates without a topic, explicitly name the project and vault. This read-only mode returns up to four matches. Omit `--approved` to include notes without that label.
+
+```sh
+node knowz/skills/knowz-auto/scripts/lookup.mjs --vault "<vault-id>" --mode browse --project "Acme Labs" --approved
 ```
 
 For an explicit offline search, ask the assistant to search the named Knowz vault locally. Explicit searches can open matching items and work without enabling coding lookup.
@@ -240,6 +246,7 @@ Host-agnostic tool playbooks (`knowz-vault-research`, `knowz-vault-capture`, `kn
 |-------|-----------|----------------|-------------|
 | `knowz` | `/knowz <action>` | Yes | Search, save, query, amend, and manage durable knowledge in Knowz vaults. Handles setup, ask, save, amend, search, browse, status, flush, and help. |
 | `knowz-auto` | Automatic | No | Auto-detects vault-relevant conversations — silently searches vaults on knowledge questions, and offers to save or amend insights without an explicit command. |
+| [`knowz-session`](skills/knowz-session/SKILL.md) | Owner brief, handoff or progress request | Yes | Read owner instructions and report activity separately from the item body |
 | [`knowz-secrets`](skills/knowz-secrets/SKILL.md) | Automatic or `/knowz-secrets` | Yes | Store and use keys in managed Secrets or an owner-held vault. The [API guide](skills/knowz-secrets/references/managed-api.md) covers authorized one-use operations. |
 | `knowz-cli` | Automatic | No | Drives the `knowz` CLI (`npm i -g @knowzai/cli`) instead of the MCP server — knowledge, vaults, search, chat, local code indexing, agent memory, sync, backup, and the portable platform. Generated from the CLI's own command manifest. |
 
